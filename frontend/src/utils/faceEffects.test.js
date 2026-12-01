@@ -1,6 +1,23 @@
 import {describe,it,expect,vi,afterEach} from 'vitest';
 import {faceFrame,placeSticker,drawFaceSticker,slotsOverlap} from './faceStickerGeometry';
 import {normalizeHairMask,paintScalp,BaldRenderer} from './baldRenderer';
+import {FACE_STICKERS} from '../data/stickers';
+import {FRAME_CATALOG} from './frameCatalog';
+import {STRIP_TEMPLATES} from './photoStrip';
+it('keeps one horn style and removes Goku blue from both sticker pickers',()=>{
+  expect(FACE_STICKERS.filter(item=>item.type==='horns').map(item=>item.id)).toEqual(['horns-1']);
+  expect(FACE_STICKERS.some(item=>item.id==='goku-blue')).toBe(false);
+  expect(FACE_STICKERS).toHaveLength(19);
+});
+it('removes exactly the requested frames without renumbering retained assets',()=>{
+  expect(STRIP_TEMPLATES[0].id).toBe('plain');
+  expect(STRIP_TEMPLATES).toHaveLength(29);
+  for(const id of ['moon','frame-06','frame-21','frame-22','frame-23','film','cinema']){
+    expect(STRIP_TEMPLATES.some(item=>item.id===id)).toBe(false);
+  }
+  expect(FRAME_CATALOG.find(item=>item.id==='frame-02').src).toBe('/frames/spacebooth/frame-02.png');
+  expect(FRAME_CATALOG.find(item=>item.id==='frame-28').src).toBe('/frames/spacebooth/frame-28.png');
+});
 it('keeps face sprite history bounded across long sessions',()=>{
   const {ctx}=context();
   const img={naturalWidth:240,naturalHeight:200,faceBounds:{x:0,y:0,w:240,h:200}};
@@ -32,7 +49,7 @@ describe('face accessories',()=>{
   expect(slotsOverlap('gojo','glasses')).toBe(true);expect(slotsOverlap('gojo','hat')).toBe(true);
   expect(slotsOverlap('gojo','horns-1')).toBe(false);expect(slotsOverlap('gojo','frieren')).toBe(false);
  });
- it.each([1,2,3,4,5,6])('places horn pair %s as two independently separated sprites',n=>{
+ it.each([1])('places horn pair %s as two independently separated sprites',n=>{
   const{ctx,calls}=context(),f=face();drawFaceSticker(ctx,`horns-${n}`,image(),placeSticker(f,`horns-${n}`,size),size,f);
   const draws=calls.filter(c=>c.method==='drawImage');expect(draws).toHaveLength(2);
   const [a,b]=draws.map(d=>d.args);const centers=a[5]+a[7]/2,bcenter=b[5]+b[7]/2;
@@ -45,7 +62,7 @@ describe('face accessories',()=>{
   for(const d of draws)expect(d.args[6]+d.args[8]).toBeCloseTo(frame.local(10).y-.24);
   const nose=frame.local(1);expect(calls.some(c=>c.method==='lineTo'&&Math.abs(c.args[0]-nose.x)<1e-8&&Math.abs(c.args[1]-(nose.y+.055))<1e-8)).toBe(true);
  });
- it.each(['gojo','ayanokoji','goku-purple','goku-blue','goku-gold'])('draws only the %s PNG without a rear color shape',kind=>{
+ it.each(['gojo','ayanokoji','goku-purple','goku-gold'])('draws only the %s PNG without a rear color shape',kind=>{
   const{ctx,calls}=context(),f=face();drawFaceSticker(ctx,kind,image(),placeSticker(f,kind,size),size,f);
   expect(calls.filter(c=>c.method==='drawImage')).toHaveLength(1);
   expect(calls.some(c=>['fill','stroke','beginPath','bezierCurveTo'].includes(c.method))).toBe(false);

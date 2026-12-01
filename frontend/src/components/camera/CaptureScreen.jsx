@@ -42,7 +42,7 @@ export default function CaptureScreen({
   const [expandedId, setExpandedId] = useState(null);
   const [editing, setEditing] = useState(false);
   const [panel, setPanel] = useState("frame");
-  const [templateId, setTemplateId] = useState("film");
+  const [templateId, setTemplateId] = useState("plain");
   const [photoEdits, setPhotoEdits] = useState({});
   const [preview, setPreview] = useState(null);
   const [preparingSave, setPreparingSave] = useState(false);
