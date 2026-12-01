@@ -14,23 +14,8 @@ function frameThumbnail(src, label) {
   });
 }
 
-function stripThumbnail(film) {
-  const background = film ? "#171717" : "#fff0ad";
-  const accent = film ? "#fff" : "#efba43";
-  const holes = film
-    ? Array.from({ length: 8 }, (_, i) => {
-        const y = 18 + i * 6;
-        return `<rect x="4" y="${y}" width="3" height="3"/><rect x="41" y="${y}" width="3" height="3"/>`;
-      }).join("")
-    : '<path d="M3 4h42M3 68h42" stroke="#efba43" stroke-width="1"/>';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="72" viewBox="0 0 48 72"><rect width="48" height="72" rx="2" fill="${background}"/><g fill="${accent}">${holes}</g><rect x="10" y="18" width="28" height="45" fill="#94a3b8"/><path d="M15 9h18M19 12h10" stroke="${film ? '#fff' : '#593b12'}" stroke-width="1.3"/></svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-}
-
 export const STRIP_TEMPLATES = [
   { id: "plain", name: frameThumbnail(PLAIN_THUMBNAIL, "Trắng / Không họa tiết") },
-  { id: "film", name: frameThumbnail(stripThumbnail(true), "Khung Dải phim") },
-  { id: "cinema", name: frameThumbnail(stripThumbnail(false), "Khung Rạp chiếu") },
   ...[...FRAME_CATALOG, ...PAPER_FRAMES].map((frame) => ({
     id: frame.id, name: frameThumbnail(frame.src, `Khung ${frame.label}`),
   })),
@@ -275,7 +260,7 @@ async function composeDecorated(images, config, renderScale) {
   return exportPng(canvas);
 }
 
-export async function composePhotoStrip(photos, templateId = "film", options = {}) {
+export async function composePhotoStrip(photos, templateId = "plain", options = {}) {
   const preview = options.preview === true;
   const key = photos.every((photo) => typeof photo.previewUrl === "string")
     ? JSON.stringify([templateId, preview, photos.map((photo) => photo.previewUrl)])
@@ -298,48 +283,5 @@ async function renderPhotoStrip(photos, templateId, renderScale) {
   }
   const config = FRAME_CATALOG.find((frame) => frame.id === templateId);
   if (config) return composeDecorated(images, config, renderScale);
-  if (!["film", "cinema"].includes(templateId)) {
-    throw new Error("Mẫu khung không tồn tại.");
-  }
-  const isFilm = templateId === "film";
-  const width = 960, margin = 68, header = 144, footer = 100, gap = 18;
-  const photoWidth = width - margin * 2;
-  const heights = images.map((image) =>
-    Math.round(photoWidth * image.naturalHeight / image.naturalWidth));
-  const canvas = document.createElement("canvas");
-  const logicalHeight = header + footer + heights.reduce((sum, h) => sum + h, 0)
-    + gap * (images.length - 1);
-  canvas.width = Math.round(width * renderScale);
-  canvas.height = Math.round(logicalHeight * renderScale);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Không thể tạo dải ảnh.");
-  ctx.scale(renderScale, renderScale);
-  ctx.fillStyle = isFilm ? "#171717" : "#fff0ad";
-  ctx.fillRect(0, 0, width, logicalHeight);
-  if (isFilm) {
-    ctx.fillStyle = "#fff";
-    for (let y = header; y + 22 <= logicalHeight - footer; y += 40) {
-      ctx.fillRect(19, y, 27, 22);
-      ctx.fillRect(width - 46, y, 27, 22);
-    }
-  } else {
-    ctx.fillStyle = "#efba43";
-    ctx.fillRect(22, 22, width - 44, 5);
-    ctx.fillRect(22, logicalHeight - 27, width - 44, 5);
-  }
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = isFilm ? "#fff" : "#593b12";
-  ctx.font = "bold 44px sans-serif";
-  ctx.fillText("SPACEBOOTH", width / 2, 64);
-  ctx.font = "24px sans-serif";
-  ctx.fillText(isFilm ? "PHOTO STRIP" : "MOVIE NIGHT", width / 2, 108);
-  let y = header;
-  images.forEach((image, index) => {
-    ctx.drawImage(image, margin, y, photoWidth, heights[index]);
-    y += heights[index] + gap;
-  });
-  ctx.font = "bold 24px sans-serif";
-  ctx.fillText(`${images.length} khoảnh khắc`, width / 2, logicalHeight - 50);
-  return exportPng(canvas);
+  throw new Error("Mẫu khung không tồn tại.");
 }
