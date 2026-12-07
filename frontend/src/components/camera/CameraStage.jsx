@@ -975,59 +975,6 @@ export default function CameraStage({
         </div>
       )}
 
-      <details className="saved-albums">
-        <summary>Album đã lưu</summary>
-
-        <div className="saved-albums-heading">
-          <p>Các album đã lưu gần đây</p>
-
-          <button
-            type="button"
-            disabled={loadingAlbums}
-            onClick={() => {
-              setLoadingAlbums(true);
-              setAlbumError("");
-              loadAlbums();
-            }}
-          >
-            {loadingAlbums ? "Đang tải…" : "Tải lại"}
-          </button>
-        </div>
-
-        {albumError && <p role="alert">{albumError}</p>}
-
-        {!albumError && !loadingAlbums && albums.length === 0 && (
-          <p>Chưa có album nào.</p>
-        )}
-
-        <div className="album-list">
-          {albums.map((album) => (
-            <article className="album-card" key={album.id}>
-              <h3>Album {album.sessionId || album.id}</h3>
-              <p>{formatSessionDate(album.createdAt)}</p>
-
-              <div className="album-photos">
-                {(Array.isArray(album.allPhotos) ? album.allPhotos : []).map(
-                  (url, index) => (
-                    <a
-                      key={`${album.id}-${index}-${url}`}
-                      href={url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <img
-                        src={url}
-                        alt={`Ảnh ${index + 1} trong album`}
-                      />
-                    </a>
-                  ),
-                )}
-              </div>
-            </article>
-          ))}
-        </div>
-      </details>
-
       {phase === "review" && photos.length > 0 && (
         <CaptureScreen
           host={reviewHost}
