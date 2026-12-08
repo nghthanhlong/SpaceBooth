@@ -47,3 +47,10 @@ body { background: #fff; }
 :root .panel-scroll-controls { border-color: var(--booth-border); }
 :root .panel-scroll { scrollbar-color: #94a3b8 #f1f5f9; }
 :root .photo-sticker-editor__control input[type="range"] { accent-color: #7c3aed; }
+
+/* Header and live status text do not need surrounding cards. */
+:root :is(.app-header,.interaction-hint,.photo-feedback) {
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}

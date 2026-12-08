@@ -216,7 +216,7 @@ h2 {
 /* Tổng chiều cao cột phải bằng vùng hình camera. */
 .booth-sidebar {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) 116px;
+  grid-template-rows: minmax(0, 1fr);
   gap: 16px;
   height: var(--camera-height, 480px);
   min-height: 0;
@@ -490,7 +490,7 @@ button.cv-hover {
 
   .booth-sidebar {
     height: 420px;
-    grid-template-columns: minmax(0, 1fr) minmax(180px, 0.7fr);
+    grid-template-columns: 1fr;
     grid-template-rows: minmax(0, 1fr);
   }
 }
@@ -507,7 +507,7 @@ button.cv-hover {
   .booth-sidebar {
     height: 530px;
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(0, 1fr) 116px;
+    grid-template-rows: minmax(0, 1fr);
   }
 
   .camera-toolbar-buttons {
@@ -517,4 +517,15 @@ button.cv-hover {
   .camera-toolbar-buttons button {
     flex: 1;
   }
+}
+/* Recent photos sit below the camera log; the sidebar is reserved for stickers. */
+.camera-section > .photo-panel { margin-top: 12px; }
+@media (max-width: 900px) {
+  .booth-sidebar { height: clamp(420px, 70vh, 760px); grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
+}
+
+/* Keep live controls out of sight and hit testing throughout review/edit/QR. */
+.booth-layout[data-review-open] > :is(.camera-column, .booth-sidebar) {
+  visibility: hidden;
+  pointer-events: none;
 }
