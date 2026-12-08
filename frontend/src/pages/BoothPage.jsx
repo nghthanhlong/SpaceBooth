@@ -8,6 +8,7 @@ import { drawStickerNametag } from "../utils/stickerNametag";
 import { FRAMES } from "../data/frames";
 import { FACE_STICKERS as STICKERS } from "../data/stickers";
 import "../styles/stickers.css";
+import { viewportPointer } from "../utils/viewportPointer";
 import BoothIcon from "../components/layout/BoothIcon";
 import "../styles/booth-icons.css";
 
@@ -28,8 +29,7 @@ function stickerResultMessage(result, kind) {
 }
 
 export default function BoothPage() {
-  const [cameraPhase, setCameraPhase] = useState("live");
-  const [activePanel, setActivePanel] = useState("guide");
+  const [activePanel, setActivePanel] = useState("stickers");
   const [recentPhotos, setRecentPhotos] = useState([]);
   const [galleryBusy, setGalleryBusy] = useState(false);
   const galleryActionRef = useRef(null);
@@ -96,41 +96,10 @@ export default function BoothPage() {
     [],
   );
 
-  const getPointerPosition = useCallback((point) => {
-    const layout = interactionRef.current;
-    const stage = cameraColumnRef.current?.querySelector(".camera-stage");
-    const sidebar = sidebarRef.current;
-
-    if (
-      !layout ||
-      !stage ||
-      !sidebar ||
-      !point ||
-      !Number.isFinite(point.x) ||
-      !Number.isFinite(point.y)
-    ) {
-      return null;
-    }
-
-    const layoutRect = layout.getBoundingClientRect();
-    const stageRect = stage.getBoundingClientRect();
-    const sidebarRect = sidebar.getBoundingClientRect();
-
-    const left = Math.max(0, layoutRect.left);
-    const right = Math.min(window.innerWidth, layoutRect.right);
-    const top = Math.max(0, Math.min(stageRect.top, sidebarRect.top));
-    const bottom = Math.min(
-      window.innerHeight,
-      Math.max(stageRect.bottom, sidebarRect.bottom),
-    );
-
-    if (right <= left || bottom <= top) return null;
-
-    return {
-      x: left + Math.max(0, Math.min(1, point.x)) * (right - left - 1),
-      y: top + Math.max(0, Math.min(1, point.y)) * (bottom - top - 1),
-    };
-  }, []);
+  const getPointerPosition = useCallback(
+    point => viewportPointer(point, window.innerWidth, window.innerHeight),
+    [],
+  );
 
   /**
    * Generous hit-testing: allows comfortable selection at ~1m distance.
@@ -246,22 +215,22 @@ export default function BoothPage() {
     hoveredButtonRef.current = null;
   }, [resetDwell]);
 
-  // Height sync for layout
+  // Match the sticker panel to camera + status + recent photos, not camera alone.
   useEffect(() => {
-    const stage = getStage();
+    const column = cameraColumnRef.current;
     const sidebar = sidebarRef.current;
-    if (!stage || !sidebar) return;
-
+    if (!column || !sidebar) return;
     function syncHeight() {
-      sidebar.style.setProperty(
-        "--camera-height",
-        `${stage.getBoundingClientRect().height}px`,
-      );
+      const stage = getStage();
+      const recent = column.querySelector('.photo-panel');
+      if (!stage) return;
+      const top = stage.getBoundingClientRect().top;
+      const bottom = (recent ?? stage).getBoundingClientRect().bottom;
+      sidebar.style.setProperty('--camera-height', `${Math.max(0, bottom - top)}px`);
     }
-
     syncHeight();
     const observer = new ResizeObserver(syncHeight);
-    observer.observe(stage);
+    observer.observe(column);
     return () => observer.disconnect();
   }, [getStage]);
 
@@ -598,6 +567,47 @@ export default function BoothPage() {
           ? "Nhận diện cần kiểm tra"
           : "Đang tải nhận diện";
 
+  const recentPhotosPanel = (
+    <section className="photo-panel">
+      <div className="photo-panel-heading">
+        <h2>Ảnh vừa chụp</h2>
+        <span>{recentPhotos.length}/5</span>
+      </div>
+
+      {recentPhotos.length > 0 ? (
+        <button
+          type="button"
+          className="recent-photo-button"
+          disabled={galleryBusy}
+          onClick={() => galleryActionRef.current?.()}
+          aria-label={`Xem ${recentPhotos.length} ảnh vừa chụp`}
+          data-cv-selectable
+        >
+          <img
+            src={recentPhotos[recentPhotos.length - 1].previewUrl}
+            alt="Ảnh chụp gần nhất"
+          />
+          <span className="recent-photo-open" aria-hidden="true">
+            <BoothIcon direction="right" />
+          </span>
+        </button>
+      ) : (
+        <p className="recent-photo-empty">
+          Chưa có ảnh trong lượt này.
+        </p>
+      )}
+    </section>
+  );
+
+  const interactionMessage = ready
+            ? stickerMessage ||
+              (placements.length > 0 && trackingState === "TEMPORARY_HOLD"
+                ? "Đang giữ vị trí sticker..."
+                : placements.length > 0 && trackingState === "TRACKING_LOST"
+                  ? "Không nhận diện được khuôn mặt. Hãy nhìn về phía camera."
+                  : controlMessage)
+            : "Có thể dùng chuột để chọn công cụ.";
+
   return (
     <CvUiContext.Provider value={cvBridge}>
       <main className="app-shell">
@@ -612,22 +622,12 @@ export default function BoothPage() {
           </p>
         </header>
 
-        {(cameraPhase === "live" || cameraPhase === "countdown") && <div className="interaction-hint" role="status">
-          {ready
-            ? stickerMessage ||
-              (placements.length > 0 && trackingState === "TEMPORARY_HOLD"
-                ? "Đang giữ vị trí sticker..."
-                : placements.length > 0 && trackingState === "TRACKING_LOST"
-                  ? "Không nhận diện được khuôn mặt. Hãy nhìn về phía camera."
-                  : controlMessage)
-            : "Có thể dùng chuột để chọn công cụ."}
-        </div>}
-
         <div ref={interactionRef} className="booth-layout">
           <div ref={cameraColumnRef} className="camera-column" onPointerDown={selectMouseFace}>
             <CameraStage
               frame={selectedFrame}
-              onPhaseChange={setCameraPhase}
+              interactionMessage={interactionMessage}
+              recentPhotosPanel={recentPhotosPanel}
             />
           </div>
 
@@ -723,36 +723,6 @@ export default function BoothPage() {
                   <BoothIcon direction="down" />
                 </button>
               </div>
-            </section>
-
-            <section className="photo-panel">
-              <div className="photo-panel-heading">
-                <h2>Ảnh vừa chụp</h2>
-                <span>{recentPhotos.length}/5</span>
-              </div>
-
-              {recentPhotos.length > 0 ? (
-                <button
-                  type="button"
-                  className="recent-photo-button"
-                  disabled={galleryBusy}
-                  onClick={() => galleryActionRef.current?.()}
-                  aria-label={`Xem ${recentPhotos.length} ảnh vừa chụp`}
-                  data-cv-selectable
-                >
-                  <img
-                    src={recentPhotos[recentPhotos.length - 1].previewUrl}
-                    alt="Ảnh chụp gần nhất"
-                  />
-                  <span className="recent-photo-open" aria-hidden="true">
-                    <BoothIcon direction="right" />
-                  </span>
-                </button>
-              ) : (
-                <p className="recent-photo-empty">
-                  Chưa có ảnh trong lượt này.
-                </p>
-              )}
             </section>
           </aside>
         </div>

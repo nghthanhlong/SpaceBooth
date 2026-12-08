@@ -77,6 +77,8 @@ function formatSessionDate(timestamp) {
 export default function CameraStage({
   frame: _frame,
   onPhaseChange,
+  interactionMessage = "",
+  recentPhotosPanel = null,
 }) {
   const bridge = useContext(CvUiContext);
   const audio = useCountdownAudio();
@@ -177,18 +179,33 @@ export default function CameraStage({
 
     if (!root || !stage) return;
 
-    setReviewHost(root.closest(".booth-layout"));
+    const host = root.closest(".booth-layout");
+    if (!host) return;
+    setReviewHost(host);
 
     function measure() {
-      setReviewHeight(stage.getBoundingClientRect().height);
+      const rect = host.getBoundingClientRect();
+      // Absolutely positioned review screens do not contribute to this height.
+      // Cover the entire live layout, including the log and recent-photo panel.
+      const height = Math.ceil(Math.max(rect.height, window.innerHeight - rect.top - 20));
+      setReviewHeight(previous => previous === height ? previous : height);
     }
 
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(stage);
-
-    return () => observer.disconnect();
+    observer.observe(host);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!reviewHost) return;
+    reviewHost.toggleAttribute("data-review-open", phase === "review" || phase === "qr");
+    return () => reviewHost.removeAttribute("data-review-open");
+  }, [phase, reviewHost]);
 
   const loadAlbums = useCallback(async () => {
     try {
@@ -368,7 +385,7 @@ export default function CameraStage({
       ]);
 
       setReviewMessage("");
-      setFeedback("Đã chụp ảnh. Bấm ô Ảnh vừa chụp để xem.");
+      setFeedback("");
       changePhase("live");
     }, "image/png");
   }, [
@@ -909,62 +926,13 @@ export default function CameraStage({
         )}
       </div>
 
-      <div className="camera-toolbar">
-        <span className="camera-photo-count">
-          {photos.length}/{MAX_PHOTOS} ảnh
-        </span>
-
-        <div className="camera-toolbar-buttons">
-          <button
-            type="button"
-            className="debug-button"
-            onClick={() => setDebugMode((prev) => !prev)}
-            title="Bật/Tắt chế độ Debug (Phím tắt: D)"
-            aria-pressed={debugMode}
-          >
-            Debug: {debugMode ? "Bật" : "Tắt"}
-          </button>
-
-          <button
-            type="button"
-            className="audio-button"
-            onClick={audio.toggle}
-            aria-pressed={audio.enabled}
-            disabled={phase === "countdown" || phase === "capturing"}
-          >
-            {audio.enabled ? "Âm thanh: Bật" : "Bật âm thanh"}
-          </button>
-
-          <button
-            type="button"
-            className="primary-button"
-            onClick={startCountdown}
-            disabled={
-              status !== "ready" ||
-              phase !== "live" ||
-              photos.length >= MAX_PHOTOS ||
-              saving
-            }
-          >
-            {phase === "countdown" ? "Đang đếm ngược…" : "Chụp ảnh"}
-          </button>
-
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={openReview}
-            disabled={photos.length === 0 || phase !== "live"}
-          >
-            Xem ảnh ({photos.length})
-          </button>
-        </div>
-      </div>
-
       {(phase === "live" || phase === "countdown") && <p className="photo-feedback" role="status">
         {audio.error ||
           feedback ||
-          "Bật âm thanh một lần, sau đó giơ chữ V để chụp."}
+          interactionMessage}
       </p>}
+
+      {recentPhotosPanel}
 
       {status === "ready" && cvStatus === "error" && (
         <div className="cv-error" role="alert">
