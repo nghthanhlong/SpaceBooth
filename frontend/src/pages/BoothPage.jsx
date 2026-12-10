@@ -29,6 +29,9 @@ function stickerResultMessage(result, kind) {
 }
 
 export default function BoothPage() {
+  const [page, setPage] = useState(0);
+  const [phase, setPhase] = useState("live");
+  const captureWide = phase === "countdown" || phase === "capturing";
   const [activePanel, setActivePanel] = useState("stickers");
   const [recentPhotos, setRecentPhotos] = useState([]);
   const [galleryBusy, setGalleryBusy] = useState(false);
@@ -55,7 +58,6 @@ export default function BoothPage() {
 
   const interactionRef = useRef(null);
   const cameraColumnRef = useRef(null);
-  const sidebarRef = useRef(null);
   const panelScrollRef = useRef(null);
   const panelBodyRef = useRef(null);
   const cursorRef = useRef(null);
@@ -215,25 +217,6 @@ export default function BoothPage() {
     hoveredButtonRef.current = null;
   }, [resetDwell]);
 
-  // Match the sticker panel to camera + status + recent photos, not camera alone.
-  useEffect(() => {
-    const column = cameraColumnRef.current;
-    const sidebar = sidebarRef.current;
-    if (!column || !sidebar) return;
-    function syncHeight() {
-      const stage = getStage();
-      const recent = column.querySelector('.photo-panel');
-      if (!stage) return;
-      const top = stage.getBoundingClientRect().top;
-      const bottom = (recent ?? stage).getBoundingClientRect().bottom;
-      sidebar.style.setProperty('--camera-height', `${Math.max(0, bottom - top)}px`);
-    }
-    syncHeight();
-    const observer = new ResizeObserver(syncHeight);
-    observer.observe(column);
-    return () => observer.disconnect();
-  }, [getStage]);
-
   // Sidebar scroll state
   const updateScrollState = useCallback(() => {
     const area = panelScrollRef.current;
@@ -263,7 +246,7 @@ export default function BoothPage() {
     observer.observe(area);
     observer.observe(body);
     return () => observer.disconnect();
-  }, [activePanel, updateScrollState]);
+  }, [activePanel, captureWide, updateScrollState]);
 
   function scrollPanel(direction) {
     const area = panelScrollRef.current;
@@ -491,9 +474,15 @@ export default function BoothPage() {
     const stage = getStage();
     const rect = stage?.getBoundingClientRect();
     if (!rect?.width || !rect?.height || performance.now() - lastFrameAtRef.current > 350) return;
+    const canvas = stage.querySelector(".camera-layer");
+    if (!canvas?.width || !canvas.height) return;
+    // Undo the centered object-fit: cover crop before testing a mouse click.
+    const scale = Math.max(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
+    const width = canvas.width * scale;
+    const height = canvas.height * scale;
     mouseFaceRef.current = faceAtPoint(latestFrameRef.current?.faces ?? [], {
-      x: (event.clientX - rect.left) / rect.width,
-      y: (event.clientY - rect.top) / rect.height,
+      x: (event.clientX - rect.left - stage.clientLeft + (width - stage.clientWidth) / 2) / width,
+      y: (event.clientY - rect.top - stage.clientTop + (height - stage.clientHeight) / 2) / height,
     });
     setStickerMessage(mouseFaceRef.current === null
       ? "Bấm vào một khuôn mặt rõ ràng để chọn."
@@ -583,10 +572,11 @@ export default function BoothPage() {
           aria-label={`Xem ${recentPhotos.length} ảnh vừa chụp`}
           data-cv-selectable
         >
-          <img
-            src={recentPhotos[recentPhotos.length - 1].previewUrl}
-            alt="Ảnh chụp gần nhất"
-          />
+          <span className="recent-photo-grid">
+            {recentPhotos.map((photo, index) => (
+              <img key={photo.id ?? photo.previewUrl} src={photo.previewUrl} alt={`Ảnh vừa chụp ${index + 1}`} />
+            ))}
+          </span>
           <span className="recent-photo-open" aria-hidden="true">
             <BoothIcon direction="right" />
           </span>
@@ -622,17 +612,18 @@ export default function BoothPage() {
           </p>
         </header>
 
-        <div ref={interactionRef} className="booth-layout">
+        <div ref={interactionRef} className={`booth-layout${captureWide ? " booth-layout--wide" : ""}`}>
           <div ref={cameraColumnRef} className="camera-column" onPointerDown={selectMouseFace}>
             <CameraStage
+              onPhaseChange={setPhase}
               frame={selectedFrame}
               interactionMessage={interactionMessage}
               recentPhotosPanel={recentPhotosPanel}
             />
           </div>
 
-          <aside ref={sidebarRef} className="booth-sidebar">
-            <section className="control-panel" aria-label="Bảng công cụ">
+          <aside className="booth-sidebar" inert={captureWide}>
+            {!captureWide && <section className="control-panel" aria-label="Bảng công cụ">
               <nav
                 className="panel-switcher"
                 aria-label="Công cụ chụp ảnh"
@@ -656,7 +647,7 @@ export default function BoothPage() {
 
               <div
                 ref={panelScrollRef}
-                className="panel-scroll"
+                className={activePanel === "stickers" ? "panel-scroll panel-paged" : "panel-scroll"}
                 onScroll={updateScrollState}
                 tabIndex={0}
                 role="region"
@@ -683,6 +674,9 @@ export default function BoothPage() {
                       ready={stickersReady}
                       error={assetError}
                       activeKind={activeDwellKind}
+                      page={page}
+                      onPageChange={setPage}
+                      placements={placements}
                       selectedKind={selectedSnapKind}
                       onPick={handleStickerPick}
                     />
@@ -693,7 +687,7 @@ export default function BoothPage() {
                 </div>
               </div>
 
-              <div className="panel-scroll-controls" data-cv-selectable>
+              {activePanel !== "stickers" && <div className="panel-scroll-controls" data-cv-selectable>
                 {activePanel === "placed" && (
                   <button
                     type="button"
@@ -722,8 +716,8 @@ export default function BoothPage() {
                 >
                   <BoothIcon direction="down" />
                 </button>
-              </div>
-            </section>
+              </div>}
+            </section>}
           </aside>
         </div>
 

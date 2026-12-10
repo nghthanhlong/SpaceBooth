@@ -6,6 +6,8 @@ import { photosWithStickers, releasePhotoRendering } from "../../utils/photoStic
 import { composePhotoStrip, STRIP_TEMPLATES } from "../../utils/photoStrip";
 import "../../styles/strip-review.css";
 
+const FRAMES_PER_PAGE = 12;
+
 function CheckPhoto({ checked, number, disabled, onClick }) {
   return (
     <button
@@ -42,6 +44,9 @@ export default function CaptureScreen({
   const [expandedId, setExpandedId] = useState(null);
   const [editing, setEditing] = useState(false);
   const [panel, setPanel] = useState("frame");
+  const [framePage, setFramePage] = useState(0);
+  const framePageCount = Math.ceil(STRIP_TEMPLATES.length / FRAMES_PER_PAGE);
+  const visibleFrames = STRIP_TEMPLATES.slice(framePage * FRAMES_PER_PAGE, (framePage + 1) * FRAMES_PER_PAGE);
   const [templateId, setTemplateId] = useState("plain");
   const [photoEdits, setPhotoEdits] = useState({});
   const [preview, setPreview] = useState(null);
@@ -194,8 +199,9 @@ export default function CaptureScreen({
             </div>
 
             {panel === "frame" ? (
-              <div className="strip-review__templates" role="group" aria-label="Mẫu khung">
-                {STRIP_TEMPLATES.map((template) => (
+              <div className="strip-review__frame-picker">
+              <div className="strip-review__frame-grid" role="group" aria-label="Mẫu khung">
+                {visibleFrames.map((template) => (
                   <button
                     key={template.id}
                     type="button"
@@ -208,6 +214,17 @@ export default function CaptureScreen({
                     {template.name}
                   </button>
                 ))}
+                {Array.from({ length: FRAMES_PER_PAGE - visibleFrames.length }, (_, index) => (
+                  <div key={index} aria-hidden="true" />
+                ))}
+              </div>
+              <nav className="strip-review__frame-pages" aria-label="Trang khung" data-cv-selectable>
+                <button type="button" className="secondary-button" disabled={saving || framePage === 0}
+                  onClick={() => setFramePage(page => page - 1)}>Trang trước</button>
+                <span role="status" aria-live="polite">Trang {framePage + 1}/{framePageCount}</span>
+                <button type="button" className="secondary-button" disabled={saving || framePage + 1 >= framePageCount}
+                  onClick={() => setFramePage(page => page + 1)}>Trang sau</button>
+              </nav>
               </div>
             ) : (
               <PhotoStickerEditor photos={selected} edits={photoEdits} onChange={setPhotoEdits} disabled={saving} />

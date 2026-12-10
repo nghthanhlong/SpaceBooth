@@ -9,8 +9,15 @@
   box-sizing: border-box;
 }
 
-body {
+html, body, #root {
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0;
   margin: 0;
+}
+
+body {
   min-width: 320px;
 }
 
@@ -42,9 +49,12 @@ h2 {
 }
 
 .app-shell {
-  width: min(1500px, 100%);
-  margin: 0 auto;
-  padding: 20px 24px;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
 }
 
 .app-header {
@@ -108,8 +118,9 @@ h2 {
 
 .booth-layout {
   display: grid;
-  grid-template-columns: minmax(0, 2.3fr) minmax(280px, 1fr);
-  align-items: start;
+  grid-template-columns: minmax(0, 65fr) minmax(0, 35fr);
+  align-items: stretch;
+  min-height: 0;
   gap: 24px;
 }
 
@@ -218,7 +229,6 @@ h2 {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   gap: 16px;
-  height: var(--camera-height, 480px);
   min-height: 0;
 }
 
@@ -484,6 +494,7 @@ button.cv-hover {
 
 /* Màn hình nhỏ: chuyển công cụ xuống dưới để nút không bị quá bé. */
 @media (max-width: 900px) {
+  .app-shell { height: auto; min-height: 100dvh; }
   .booth-layout {
     grid-template-columns: 1fr;
   }
@@ -528,4 +539,57 @@ button.cv-hover {
 .booth-layout[data-review-open] > :is(.camera-column, .booth-sidebar) {
   visibility: hidden;
   pointer-events: none;
+}
+
+@media (min-width: 901px) {
+  .camera-column, .camera-section {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .camera-section, .camera-stage { flex: 1 1 0; }
+  .camera-stage { min-height: 0; }
+}
+.camera-stage > canvas { object-fit: cover; }
+.camera-section > .photo-panel {
+  flex: 0 0 auto;
+  justify-content: center;
+  min-height: 80px;
+  margin-top: 0;
+}
+.photo-panel .recent-photo-grid {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(92px, 100%), 1fr));
+  gap: 8px;
+  max-width: 492px;
+}
+.photo-panel .recent-photo-grid img { width: 100%; }
+
+.booth-layout { transition: grid-template-columns 320ms ease, gap 320ms ease; }
+.booth-layout--wide { grid-template-columns: minmax(0, 100fr) minmax(0, 0fr); gap: 0; }
+.booth-sidebar { min-width: 0; }
+/* Expand inside the content row so the kiosk header stays visible. */
+.app-shell:has(.booth-layout--wide) > .cv-ui-cursor,
+.booth-layout--wide .camera-section > :not(.camera-stage) {
+  display: none;
+}
+.booth-layout--wide .camera-stage > canvas { object-fit: cover; }
+.panel-switcher { gap: 14px; }
+.panel-button { min-height: 64px; padding: 10px 6px; }
+.frame-option { min-height: 164px; }
+.frame-grid, .strip-review .strip-review__templates { gap: 18px; }
+.strip-review__templates .secondary-button { min-height: 62px; padding-inline: 24px; }
+:is(.panel-button, .frame-option, .strip-review__templates button, .sticker-pages button, .sticker-option) { position: relative; }
+:is(.panel-button, .frame-option, .strip-review__templates button, .sticker-pages button, .sticker-option)::after {
+  content: ""; position: absolute; inset: -4px; border-radius: inherit;
+}
+@media (max-width: 900px) {
+  .booth-layout--wide { grid-template-columns: 1fr; }
+  .booth-layout--wide .booth-sidebar { display: none; }
+  .booth-sidebar:has(.panel-paged) { height: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .booth-layout { transition: none; }
 }

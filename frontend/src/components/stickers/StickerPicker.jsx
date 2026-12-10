@@ -1,19 +1,27 @@
 import { FACE_STICKERS as STICKERS } from "../../data/stickers";
 
+const PAGE_SIZE = 6;
+
 export default function StickerPicker({
   ready,
   error,
   activeKind,
   selectedKind,
   onPick,
+  page = 0,
+  onPageChange,
+  placements = [],
 }) {
+  const pages = Math.ceil(STICKERS.length / PAGE_SIZE);
+  const start = page * PAGE_SIZE;
   return (
     <>
       {error && <p role="alert">{error}</p>}
 
       <div className="sticker-grid" data-cv-selectable>
-        {STICKERS.map((sticker) => {
+        {STICKERS.slice(start, start + PAGE_SIZE).map((sticker) => {
           const isTargeted = activeKind === sticker.id;
+          const placed = placements.some(item => item.kind === sticker.id);
           const isSelected = selectedKind === sticker.id;
 
           return (
@@ -23,6 +31,8 @@ export default function StickerPicker({
               className={`sticker-option ${isTargeted ? "is-dwelling" : ""} ${
                 isSelected ? "is-selected" : ""
               }`}
+              aria-label={placed ? `${sticker.name}, đã dán` : sticker.name}
+              aria-pressed={placed || isSelected}
               data-sticker-kind={sticker.id}
               disabled={!ready}
               onClick={() => onPick(sticker.id)}
@@ -42,7 +52,7 @@ export default function StickerPicker({
                     r="44"
                   />
                 </svg>
-                {isSelected && (
+                {(placed || isSelected) && (
                   <div className="dwell-snap-badge" aria-hidden="true">
                     ✓
                   </div>
@@ -54,6 +64,13 @@ export default function StickerPicker({
         })}
       </div>
 
+      <nav className="sticker-pages" aria-label="Phân trang sticker" data-cv-selectable>
+        <button type="button" className="secondary-button" disabled={page === 0}
+          onClick={() => onPageChange(page - 1)}>Trang trước</button>
+        <span role="status">Trang {page + 1}/{pages}</span>
+        <button type="button" className="secondary-button" disabled={page + 1 >= pages}
+          onClick={() => onPageChange(page + 1)}>Trang sau</button>
+      </nav>
       {!ready && !error && (
         <p className="muted-text">Đang tải sticker…</p>
       )}

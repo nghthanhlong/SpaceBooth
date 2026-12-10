@@ -217,3 +217,28 @@
   grid-column: 1 / -1;
   margin-top: 0;
 }
+
+.panel-scroll.panel-paged { overflow: visible; scrollbar-gutter: auto; }
+.panel-paged .panel-content {
+  height: 100%; padding: 4px;
+  display: grid; grid-template-rows: minmax(0, 1fr) auto;
+}
+.panel-paged .sticker-grid {
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: clamp(12px, 2vh, 24px);
+}
+.panel-paged .sticker-option {
+  min-height: 0; padding: 8px; gap: 4px;
+}
+.panel-paged .sticker-preview-wrapper {
+  width: min(100%, 116px); height: 104px; min-height: 0; flex-shrink: 1;
+}
+.panel-paged .sticker-option img { width: 100%; height: 100%; }
+.sticker-pages {
+  display: grid; grid-template-columns: 1fr auto 1fr;
+  align-items: center; gap: 12px; padding: 10px 6px 4px;
+}
+.sticker-pages .secondary-button { min-height: 62px; padding-inline: 8px; }
+@media (max-width: 900px) {
+  .panel-paged .sticker-grid { grid-template-rows: repeat(3, 166px); }
+}
