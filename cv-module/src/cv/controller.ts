@@ -1,6 +1,15 @@
 import { inBox, type Box } from "./geometry";
 import { HAND } from "./landmarks";
-import type { ControllerState, CvEvent, GestureName, TrackedHand } from "./types";
+import type { OwnershipResolver } from "./ownership";
+import type {
+  ControllerState,
+  ControllerTarget,
+  CvEvent,
+  GestureName,
+  OwnershipCommitState,
+  TrackedFace,
+  TrackedHand,
+} from "./types";
 
 export interface ControllerConfig {
   /** How long the open palm must be held to take control. */
@@ -71,6 +80,7 @@ export class ControllerLock {
   private countdown: { end: number; secondsLeft: number; victoryHands: number } | null = null;
   private acquireOptions: AcquireControllerOptions = {};
   private sessionLastSeen: number | null = null;
+  private lastOwnershipState: OwnershipCommitState = "unmatched";
 
   constructor(private cfg: ControllerConfig = DEFAULT_CONTROLLER) {}
 
@@ -162,9 +172,51 @@ export class ControllerLock {
     return { controller, events };
   }
 
+  /**
+   * Query the selected hand through ownership's committed track. Entry candidates
+   * are still selected by update(); this never runs geometric matching itself.
+   */
+  resolveOwnership(
+    ownership: OwnershipResolver,
+    hands: TrackedHand[],
+    faces: TrackedFace[],
+    now: number,
+    available: boolean,
+  ): { target: ControllerTarget; events: CvEvent[] } {
+    const target = ownership.target(this.publicState, hands, faces, now, available);
+    return { target, events: this.syncOwnership(target, ownership.lastReleaseReason) };
+  }
+
+  /** Syncs downstream controller state with ownership transitions (e.g. active-zone release). */
+  syncOwnership(target: ControllerTarget, releaseReason: "continuity" | "active_zone" | null = null): CvEvent[] {
+    if (this.state.kind === "idle") {
+      this.lastOwnershipState = "unmatched";
+      return [];
+    }
+    if (target.handId !== this.state.handId) {
+      this.lastOwnershipState = "unmatched";
+      return [];
+    }
+    this.lastOwnershipState = target.commitState ?? "unmatched";
+    if (target.commitState === "released" && releaseReason === "active_zone" && this.state.kind === "locked") {
+      const events: CvEvent[] = [
+        { type: "release", payload: { handId: this.state.handId, reason: "lost" } },
+      ];
+      this.state = { kind: "idle" };
+      this.cancelCapture(events);
+      return events;
+    }
+    return [];
+  }
+
+  get ownershipState(): OwnershipCommitState {
+    return this.lastOwnershipState;
+  }
+
   /** Gives up control on purpose, e.g. when a photo session ends. */
   release(): CvEvent[] {
     this.sessionLastSeen = null;
+    this.lastOwnershipState = "unmatched";
     if (this.state.kind !== "locked") {
       this.state = { kind: "idle" };
       return [];

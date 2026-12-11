@@ -1,3 +1,5 @@
+export { INPUT_QUALITY } from "../core/vision/inputQualityConfig.js";
+export { QualityMetrics, OwnershipMetrics } from "../services/analytics/metricsLogger.js";
 // Public API of the CV module. The React app should only import from here.
 export { CvEngine, DEFAULT_ENGINE, type CvSource, type EngineConfig } from "./engine";
 export { MockCv } from "./mock";
@@ -22,7 +24,17 @@ export {
 export { DEFAULT_PINCH, type PinchConfig } from "./pinch";
 export { DEFAULT_POINT, PointDetector, type PointConfig } from "./point";
 export { StickerPoseFilter } from "./stickerPoseFilter";
-export { OwnershipResolver, DEFAULT_OWNERSHIP, type OwnershipConfig } from "./ownership";
+export {
+  OWNERSHIP_STABILITY,
+  COMMIT_TRACKING,
+  OWNERSHIP_RELEASE_FLASH_MS,
+  OwnershipResolver,
+  LegacyOwnershipResolver,
+  DEFAULT_OWNERSHIP,
+  type OwnershipConfig,
+  type ActiveZoneBox,
+  type ReleaseReason,
+} from "./ownership";
 export { FACE, HAND } from "./landmarks";
 export { DEFAULT_TRACKING_CONFIG } from "./types";
 export type * from "./types";

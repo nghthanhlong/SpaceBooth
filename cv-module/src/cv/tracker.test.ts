@@ -198,4 +198,20 @@ describe("face track continuity", () => {
     const [oldId] = step(tracker, [pt(0.5, 0.5)], 0).seen;
     expect(step(tracker, [pt(0.5, 0.5)], 2501).seen).not.toContain(oldId);
   });
+
+  it("keeps adjacent faces stable despite small landmark jitter", () => {
+    const tracker = new IdTracker<Point>(0.11, 2500, { predictionMs: 100, deferAmbiguous: true });
+    const [idA, idB] = step(tracker, [pt(0.35, 0.3), pt(0.47, 0.3)], 0).seen;
+    expect(new Set(step(tracker, [pt(0.353, 0.3), pt(0.467, 0.3)], 16).seen)).toEqual(new Set([idA, idB]));
+    expect(new Set(step(tracker, [pt(0.352, 0.3), pt(0.468, 0.3)], 96).seen)).toEqual(new Set([idA, idB]));
+  });
+
+  it("recovers an uncontested hand across a wider gap without minting a new ID", () => {
+    const tracker = new IdTracker<Point>(0.15, 1500, {
+      predictionMs: 100, deferAmbiguous: true, recoveryDistance: 0.26,
+    });
+    const [id] = step(tracker, [pt(0.40, 0.45)], 0).seen;
+    expect(step(tracker, [], 100).seen).toEqual([]);
+    expect(step(tracker, [pt(0.62, 0.45)], 250).seen).toEqual([id]);
+  });
 });

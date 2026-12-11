@@ -11,6 +11,10 @@ import {
   type ControllerConfig,
   type AcquireControllerOptions,
 } from "./controller";
+import { INPUT_QUALITY } from "../core/vision/inputQualityConfig.js";
+import { TrackDistances } from "../core/vision/DistanceEstimator.js";
+import { ROIProcessor } from "../core/vision/ROIProcessor.js";
+import type { RelativeDistance } from "./types";
 import { Emitter } from "./emitter";
 import { mapFromBox, midpoint, type Box } from "./geometry";
 import { FACE, HAND } from "./landmarks";
@@ -18,10 +22,14 @@ import { OneEuroFilter2D } from "./oneEuro";
 import { DEFAULT_PINCH, PinchDetector, type PinchConfig } from "./pinch";
 import { DEFAULT_POINT, PointDetector, type PointConfig } from "./point";
 import { IdTracker } from "./tracker";
-import { OwnershipResolver, DEFAULT_OWNERSHIP, type OwnershipConfig } from "./ownership";
+import { OwnershipResolver, LegacyOwnershipResolver, COMMIT_TRACKING, OWNERSHIP_STABILITY, DEFAULT_OWNERSHIP, type OwnershipConfig, type OwnershipObservation } from "./ownership";
 import type { CvEventMap, FrameSize, GestureName, Point, TrackedFace, TrackedHand } from "./types";
 
 export interface EngineConfig {
+  /** Independent architecture flag. Legacy buffers are disabled when true. */
+  commitTracking: boolean;
+  stableOwnership?: boolean;
+  inputQuality: boolean;
   numHands: number;
   numFaces: number;
   /** Run face landmarks every N frames (faces move slower than hands). */
@@ -43,8 +51,10 @@ export interface EngineConfig {
 }
 
 export const DEFAULT_ENGINE: EngineConfig = {
-  numHands: 6,
-  numFaces: 7,
+  commitTracking: COMMIT_TRACKING.enabled,
+  inputQuality: INPUT_QUALITY.enabled,
+  numHands: 4,
+  numFaces: 4,
   faceEveryNFrames: 2,
   delegate: "GPU",
   wasmPath: "/mediapipe/wasm",
@@ -84,18 +94,27 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
   private pose: PoseLandmarker | null = null;
   private ownership: OwnershipResolver;
   private lastPoseAt = -Infinity;
+  private lastFaceAt = -Infinity;
+  private lastHandAt = -Infinity;
+  private filterHandId: number | null = null;
+  private lastAimAt = -Infinity;
 
   private handTracker = new IdTracker<RawHand>(0.15, 2500);
   // maxMissedMs must be >= lostTimeoutMs (2000ms) in DEFAULT_TRACKING_CONFIG so that
   // the face track stays alive long enough for useStickers to recover the same ID.
   // With faceEveryNFrames=2 there
   // is an extra ~33ms polling lag per frame, so 2500ms gives comfortable headroom.
-  private faceTracker = new IdTracker<NormalizedLandmark[]>(0.15, 2500, { predictionMs: 100, deferAmbiguous: true });
+  private faceTracker = new IdTracker<NormalizedLandmark[]>(0.11, 2500, { predictionMs: 100, deferAmbiguous: true });
   private faceTrackingActive = false;
   private controller: ControllerLock;
   private pinch: PinchDetector;
   private point: PointDetector;
   private cursorFilter: OneEuroFilter2D;
+
+  private roi?: ROIProcessor;
+  private faceDistance = new TrackDistances(INPUT_QUALITY.face);
+  private handDistance = new TrackDistances(INPUT_QUALITY.hand);
+  private faceBands = new Map<number, RelativeDistance>();
 
   private running = false;
   private frameCount = 0;
@@ -112,8 +131,17 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
   ) {
     super();
     this.cfg = { ...DEFAULT_ENGINE, ...cfg };
+    this.cfg.stableOwnership = !this.cfg.commitTracking && Boolean(this.cfg.stableOwnership);
+    if (this.cfg.commitTracking || this.cfg.stableOwnership) {
+      this.handTracker = new IdTracker<RawHand>(0.15, this.cfg.controller.lostTimeoutMs,
+        { predictionMs: 100, deferAmbiguous: true, recoveryDistance: 0.26 });
+    }
+    if (this.cfg.inputQuality) this.roi = new ROIProcessor();
     this.controller = new ControllerLock(this.cfg.controller);
-    this.ownership = new OwnershipResolver(this.cfg.ownership);
+    this.ownership = this.cfg.commitTracking
+      ? new OwnershipResolver(this.cfg.ownership, undefined, true)
+      : new LegacyOwnershipResolver(this.cfg.ownership, undefined, this.cfg.stableOwnership);
+    this.ownership.setTransitionListener(event => this.emit("ownershipTransition", event));
     this.pinch = new PinchDetector(this.cfg.pinch);
     this.point = new PointDetector(this.cfg.point);
     this.cursorFilter = new OneEuroFilter2D(this.cfg.cursorFilter.minCutoff, this.cfg.cursorFilter.beta);
@@ -123,16 +151,27 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
   async start(): Promise<void> {
     if (!this.gesture || !this.face) {
       const vision = await FilesetResolver.forVisionTasks(this.cfg.wasmPath);
+      const relaxedThresholds = Boolean(this.cfg.inputQuality || this.cfg.commitTracking || this.cfg.stableOwnership);
       [this.gesture, this.face] = await Promise.all([
         GestureRecognizer.createFromOptions(vision, {
           baseOptions: { modelAssetPath: this.cfg.gestureModel, delegate: this.cfg.delegate },
           runningMode: "VIDEO",
           numHands: this.cfg.numHands,
+          ...(relaxedThresholds && {
+            minHandDetectionConfidence: 0.35,
+            minHandPresenceConfidence: 0.35,
+            minTrackingConfidence: 0.35,
+          }),
         }),
         FaceLandmarker.createFromOptions(vision, {
           baseOptions: { modelAssetPath: this.cfg.faceModel, delegate: this.cfg.delegate },
           runningMode: "VIDEO",
           numFaces: this.cfg.numFaces,
+          ...(relaxedThresholds && {
+            minFaceDetectionConfidence: INPUT_QUALITY.faceDetectionConfidence,
+            minFacePresenceConfidence: 0.4,
+            minTrackingConfidence: INPUT_QUALITY.trackingConfidence,
+          }),
         }),
       ]);
       // Pose failure must not take down camera, gestures or photo capture.
@@ -141,6 +180,11 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
           baseOptions: { modelAssetPath: this.cfg.poseModel, delegate: this.cfg.delegate },
           runningMode: "VIDEO", numPoses: this.cfg.numPoses,
           outputSegmentationMasks: false,
+          ...(relaxedThresholds && {
+            minPoseDetectionConfidence: 0.4,
+            minPosePresenceConfidence: 0.4,
+            minTrackingConfidence: 0.4,
+          }),
         });
       } catch (error) {
         console.warn("Sticker ownership unavailable: could not load pose model", error);
@@ -155,8 +199,13 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
     this.releaseControl();
   }
 
+  setObservationListener(listener?: (sample: OwnershipObservation | null) => void) {
+    this.ownership.setObservationListener(listener);
+  }
+
   /** Gives up control on purpose (e.g. after the photo is taken). */
   releaseControl(): void {
+    this.filterHandId = null;
     this.ownership.reset();
     for (const e of this.controller.release()) this.emit(e.type, e.payload as never);
   }
@@ -206,10 +255,21 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
     const size: FrameSize = { width: this.video.videoWidth, height: this.video.videoHeight };
 
     // 1. Hands + gestures
-    const g = gesture.recognizeForVideo(this.video, now);
+    // Keep a fixed camera coordinate system for temporal VIDEO tracking during interaction.
+    // After a short detection gap the ROI must not shrink away from the returning hand.
+    const interactionFull = (this.cfg.commitTracking || this.cfg.stableOwnership) && (this.controller.publicState.kind !== "idle" ||
+      now - this.lastHandAt <= this.cfg.controller.armingGraceMs);
+    const crop = interactionFull ? null : this.roi?.prepare(this.video);
+    const image = crop?.image ?? this.video;
+    const toSelfie = (points: NormalizedLandmark[]) => crop ? points.map(p => ({
+      ...p, x: 1 - (crop.x + p.x * crop.width), y: crop.y + p.y * crop.height,
+      z: p.z * crop.width,
+    })) : mirror(points);
+    const g = gesture.recognizeForVideo((this.cfg.commitTracking || this.cfg.stableOwnership) ? this.video : image, now);
+    if (g.landmarks.length) this.lastHandAt = now;
     const t1 = performance.now();
     const rawHands: RawHand[] = g.landmarks.map((lm, i) => ({
-      landmarks: mirror(lm),
+      landmarks: (this.cfg.commitTracking || this.cfg.stableOwnership) ? mirror(lm) : toSelfie(lm),
       gesture: (g.gestures[i]?.[0]?.categoryName ?? "None") as GestureName,
       gestureScore: g.gestures[i]?.[0]?.score ?? 0,
       handedness: g.handedness[i]?.[0]?.categoryName ?? "",
@@ -219,18 +279,35 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
       .map((t) => ({ id: t.id, ...t.item }));
 
     // 2. Faces (every N frames, the last result is reused in between)
-    // With no detected hands there is nothing to associate. Avoid spending GPU
-    // and main-thread time on pose while users lower their arms for the photo.
-    const poseUpdated = this.pose !== null && hands.length > 0 && now - this.lastPoseAt >= this.cfg.poseIntervalMs;
-    const faceUpdated = this.faceTrackingActive || poseUpdated || this.frameCount % this.cfg.faceEveryNFrames === 0;
+    // Skip PoseLandmarker when the only visible hand is already committed (no global re-matching needed),
+    // or when no hands are detected.
+    const activeControllerHandId = this.controller.publicState.kind === "idle" ? null : this.controller.publicState.handId;
+    const onlyCommittedHandVisible =
+      this.ownership.commitState === "committed" &&
+      activeControllerHandId !== null &&
+      hands.every(h => h.id === activeControllerHandId);
+    const poseUpdated = this.pose !== null && hands.length > 0 && !onlyCommittedHandVisible &&
+      now - this.lastPoseAt >= this.cfg.poseIntervalMs;
+    const faceRecent = now - this.lastFaceAt < 45 && this.faces.some(f => !f.stale);
+    const fullScanDue = this.cfg.inputQuality && !crop && (!interactionFull ||
+      this.frameCount % INPUT_QUALITY.fullFrameEvery === 0 || !this.faces.some(f => !f.stale));
+    const faceUpdated = fullScanDue ||
+      (this.faceTrackingActive && (!poseUpdated || !faceRecent)) ||
+      (poseUpdated && !faceRecent) ||
+      (this.frameCount % this.cfg.faceEveryNFrames === 0 && (!poseUpdated || !faceRecent));
     if (faceUpdated) {
-      const f = face.detectForVideo(this.video, now);
-      this.faceTracker.update(f.faceLandmarks.map(mirror), (lm) => lm[FACE.NOSE_TIP], now);
+      this.lastFaceAt = now;
+      const f = face.detectForVideo(image, now);
+      this.faceTracker.update(f.faceLandmarks.map(toSelfie), (lm) => lm[FACE.NOSE_TIP], now);
       // Keep faces missed recently (e.g. hidden by the hand placing a hat) at their last
       // position, so stickers stay on and can still be dropped onto them.
       this.faces = this.faceTracker
         .alive()
         .map((t) => ({ id: t.id, landmarks: t.item, stale: t.lastSeen !== now, lastSeen: t.lastSeen }));
+    }
+    if (this.roi) {
+      if (faceUpdated) this.faceBands = this.faceDistance.measure(this.faces);
+      this.roi.observe(this.faces, hands);
     }
     const t2 = performance.now();
 
@@ -252,7 +329,12 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
 
     // 3. Who is in control?
     const { controller, events } = this.controller.update(hands, now);
-    if (events.some(e => e.type === "activate" || e.type === "release")) this.ownership.beginAcquisition();
+    if (this.cfg.commitTracking || this.cfg.stableOwnership) {
+      // Activation continues the same open-palm session that started while arming.
+      if (events.some(e => e.type === "release")) this.ownership.reset();
+    } else if (events.some(e => e.type === "activate" || e.type === "release")) {
+      this.ownership.beginAcquisition();
+    }
     for (const e of events) this.emit(e.type, e.payload as never);
 
     const controllerId = controller?.id ?? null;
@@ -261,7 +343,7 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
       if (this.point.isPointing && this.lastCursor) this.emit("pointEnd", this.lastCursor);
       this.pinch.reset();
       this.point.reset();
-      this.cursorFilter.reset();
+      if (!this.cfg.stableOwnership) this.cursorFilter.reset();
       this.lastCursor = null;
       this.lastControllerId = controllerId;
     }
@@ -269,6 +351,10 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
     // 4. Cursor, pointing and pinch for the controller only
     let cursor: Point | null = null;
     if (controller) {
+      if (this.cfg.stableOwnership && (this.filterHandId !== controller.id ||
+          now - this.lastAimAt > OWNERSHIP_STABILITY.cursorHoldMs)) this.cursorFilter.reset();
+      this.filterHandId = controller.id;
+      this.lastAimAt = now;
       const lm = controller.landmarks;
       const pt = this.point.update(lm, size, controller.gesture, controller.gestureScore);
 
@@ -293,11 +379,28 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
     this.lastFrameAt = t0;
     this.frameCount++;
 
+    const { target: controllerTarget, events: ownershipEvents } = this.controller.resolveOwnership(
+      this.ownership, hands, this.faces, now, this.pose !== null,
+    );
+    for (const e of ownershipEvents) {
+      this.emit(e.type, e.payload as never);
+    }
+    const handBands = this.roi ? this.handDistance.measure(hands) : null;
     this.emit("frame", {
+      ...(handBands && { inputQuality: {
+        faceDistances: this.faceBands, handDistances: handBands,
+        relativeDistance: (controllerTarget.faceId === null ? null : this.faceBands.get(controllerTarget.faceId))
+          ?? (controllerId === null ? null : handBands.get(controllerId)) ?? null,
+        scan: crop ? "crop" : "full",
+      } }),
       hands,
       faces: this.faces,
       controller: this.controller.publicState,
-      controllerTarget: this.ownership.target(this.controller.publicState, hands, this.faces, now, this.pose !== null),
+      controllerTarget,
+      ownershipState: controllerTarget.commitState,
+      ownershipMode: this.ownership.mode,
+      ownershipDebug: this.ownership.diagnostics(hands, now),
+      ...((this.cfg.commitTracking || this.cfg.stableOwnership) && { enrolledStickerFaceId: this.ownership.enrolledFaceId }),
       pinching: this.pinch.isPinching,
       pointing: this.point.isPointing,
       cursor,

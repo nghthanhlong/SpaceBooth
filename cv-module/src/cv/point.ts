@@ -17,7 +17,7 @@ export interface PointConfig {
 export const DEFAULT_POINT: PointConfig = {
   startRatio: 1.25,
   releaseRatio: 1.10,
-  minExtension: 1.20,
+  minExtension: 1.08,
   confirmFrames: 2,
 };
 
@@ -73,8 +73,8 @@ export class PointDetector {
     // If MediaPipe specifically classifies Open Palm with confidence, reject Pointing
     const isOpenPalm = gesture === "Open_Palm" && gestureScore >= 0.6;
 
-    // If MediaPipe specifically classifies Pointing_Up, consider it strong signal
-    const isMediaPipePointing = gesture === "Pointing_Up" && gestureScore >= 0.5;
+    // If MediaPipe specifically classifies Pointing_Up, consider it strong signal (with hysteresis).
+    const isMediaPipePointing = gesture === "Pointing_Up" && gestureScore >= (this.pointing ? 0.35 : 0.42);
 
     let wantsPoint = false;
     if (!isOpenPalm) {

@@ -1,10 +1,4 @@
-// Provisional median box widths / frame width. Replace each pair with medians
-// from fresh detections at 0.8 m and 1.2 m using the booth camera and framing.
-export const DISTANCE_CONFIG = {
-  hand: { optimalWidth: 0.12, farWidth: 0.08 },
-  face: { optimalWidth: 0.18, farWidth: 0.12 },
-  windowSize: 4,
-};
+import { INPUT_QUALITY } from "./inputQualityConfig.js";
 
 export function landmarkBox(landmarks) {
   let left = 1, top = 1, right = 0, bottom = 0;
@@ -23,12 +17,11 @@ export function landmarkBox(landmarks) {
 }
 
 export class DistanceEstimator {
-  constructor({ optimalWidth, farWidth }, windowSize = DISTANCE_CONFIG.windowSize) {
-    if (!(farWidth > 0 && optimalWidth > farWidth && optimalWidth <= 1) ||
+  constructor({ nearLimit, edgeLimit }, windowSize = INPUT_QUALITY.windowSize) {
+    if (!(edgeLimit > 0 && nearLimit > edgeLimit && nearLimit <= 1) ||
         !Number.isInteger(windowSize) || windowSize < 1) throw new RangeError("Invalid distance calibration");
-    const halfGap = (optimalWidth - farWidth) / 2;
-    this.farThreshold = optimalWidth - halfGap;
-    this.nearThreshold = optimalWidth + halfGap;
+    this.nearLimit = nearLimit;
+    this.edgeLimit = edgeLimit;
     this.windowSize = windowSize;
     this.widths = [];
   }
@@ -43,8 +36,29 @@ export class DistanceEstimator {
     this.widths.push(width);
     if (this.widths.length > this.windowSize) this.widths.shift();
     const mean = this.widths.reduce((sum, value) => sum + value, 0) / this.widths.length;
-    if (mean <= this.farThreshold) return "FAR";
-    if (mean >= this.nearThreshold) return "NEAR";
+    if (mean < this.edgeLimit - 1e-9) return "EDGE";
+    if (mean > this.nearLimit + 1e-9) return "NEAR";
     return "OPTIMAL";
+  }
+}
+
+// Each identity has its own window. Only feed actual detection passes.
+export class TrackDistances {
+  constructor(calibration) {
+    this.calibration = calibration;
+    this.estimators = new Map();
+  }
+
+  measure(tracks) {
+    const distances = new Map();
+    for (const track of tracks) {
+      if (track.stale) continue;
+      const estimator = this.estimators.get(track.id) ?? new DistanceEstimator(this.calibration);
+      this.estimators.set(track.id, estimator);
+      const distance = estimator.update(landmarkBox(track.landmarks));
+      if (distance) distances.set(track.id, distance);
+    }
+    for (const id of this.estimators.keys()) if (!distances.has(id)) this.estimators.delete(id);
+    return distances;
   }
 }

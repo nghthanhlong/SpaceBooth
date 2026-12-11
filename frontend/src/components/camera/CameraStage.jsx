@@ -5,7 +5,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { CvEngine, DEFAULT_ENGINE } from "spacebooth-cv";
+import { visionDebugEnabled } from "../../config/visionDebug";
+import { VisionDiagnostics, drawDiagnostics } from "../../core/debug/overlay";
+import { qualityEnabled, qualityMetricsEnabled, stableOwnership, commitTracking, legacyOwnershipStability, ownershipMetrics } from "../../config/camera";
+import { CvEngine, QualityMetrics, DEFAULT_ENGINE } from "spacebooth-cv";
 import useWebcam from "../../hooks/useWebcam";
 import useCountdownAudio from "../../hooks/useCountdownAudio";
 import { createPhotoSession, getPhotoSessions } from "../../firebase";
@@ -85,6 +88,9 @@ export default function CameraStage({
 
   const rootRef = useRef(null);
   const cameraRef = useRef(null);
+  const [visionDebugOn, setVisionDebugOn] = useState(visionDebugEnabled);
+  const debugCanvas = useRef(null);
+  const diagnostics = useRef(null);
   const overlayRef = useRef(null);
   const dataRef = useRef(null);
   const engineRef = useRef(null);
@@ -144,12 +150,14 @@ export default function CameraStage({
     setPhotos(next);
   }, []);
 
-  // Keyboard shortcut: Press D to toggle Debug Mode
+  // D toggles the canvas. Shift+D opens the detailed sticker diagnostics.
   useEffect(() => {
     function onKeyDown(e) {
       if (e.key === "d" || e.key === "D") {
         if (e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") {
-          setDebugMode((prev) => !prev);
+          if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+          if (e.shiftKey) setDebugMode(prev => !prev);
+          else setVisionDebugOn(prev => !prev);
         }
       }
     }
@@ -481,7 +489,13 @@ export default function CameraStage({
 
     let active = true;
 
+    const metrics = qualityMetricsEnabled ? new QualityMetrics(qualityEnabled) : null;
+    ownershipMetrics?.reset();
     const engine = new CvEngine(videoRef.current, {
+      inputQuality: qualityEnabled,
+      stableOwnership,
+      commitTracking,
+      numHands: 4, numFaces: 4, numPoses: 4,
       controller: {
         ...DEFAULT_ENGINE.controller,
         countdownMs: COUNTDOWN_MS,
@@ -490,11 +504,15 @@ export default function CameraStage({
     engineRef.current = engine;
 
     const unsubs = [
+      engine.on("ownershipTransition", event => ownershipMetrics?.event(event)),
       engine.on("frame", (data) => {
         if (!active) return;
 
         dataRef.current = data;
         frameAtRef.current = performance.now();
+        metrics?.frame(data, frameAtRef.current);
+        ownershipMetrics?.frame(data, frameAtRef.current);
+        diagnostics.current?.frame(data, frameAtRef.current);
         bridge?.reportFrame(data);
       }),
 
@@ -549,6 +567,32 @@ export default function CameraStage({
     };
   }, [status, videoRef, bridge]);
 
+  useEffect(() => {
+    if (!visionDebugOn) return;
+    const debug = new VisionDiagnostics(DEFAULT_ENGINE.ownership, legacyOwnershipStability);
+    diagnostics.current = debug;
+    const engine = engineRef.current;
+    engine?.setObservationListener(debug.observe);
+    return () => {
+      engine?.setObservationListener();
+      diagnostics.current = null;
+    };
+  }, [visionDebugOn, status, videoRef, bridge]);
+
+  useEffect(() => {
+    const canvas = debugCanvas.current;
+    if (!canvas) return;
+    // Paint immediately, including before getUserMedia resolves. The live loop
+    // takes over as soon as the first processed frame arrives.
+    function paint() {
+      drawDiagnostics(canvas, diagnostics.current, dataRef.current, bridge?.debugDwell?.current, performance.now());
+    }
+    paint();
+    const observer = new ResizeObserver(paint);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [visionDebugOn, phase, status, bridge]);
+
   // Live video and overlay canvas render loop
   useEffect(() => {
     if (status !== "ready") return;
@@ -594,6 +638,9 @@ export default function CameraStage({
         ctx.clearRect(0, 0, width, height);
 
         const data = dataRef.current;
+        if (debugCanvas.current && diagnostics.current) {
+          drawDiagnostics(debugCanvas.current, diagnostics.current, data, bridge?.debugDwell.current, now);
+        }
         const rawFaces = data?.faces ?? [];
         const faces = bridge?.renderFaceEffects?.(cameraContext, size, rawFaces) ?? rawFaces;
 
@@ -817,6 +864,10 @@ export default function CameraStage({
           className="overlay-layer"
           aria-hidden="true"
         />
+
+        {visionDebugOn && (phase === "live" || phase === "countdown") && (
+          <canvas ref={debugCanvas} className="overlay-layer vision-debug-layer" aria-label="CV diagnostics" />
+        )}
 
         <CountdownOverlay
           seconds={seconds}

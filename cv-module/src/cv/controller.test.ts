@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { OwnershipResolver } from "./ownership";
+import { FACE } from "./landmarks";
 import { ControllerLock, DEFAULT_CONTROLLER } from "./controller";
 import { CvEngine } from "./engine";
-import type { GestureName, TrackedHand } from "./types";
+import type { GestureName, TrackedFace, TrackedHand } from "./types";
 import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
 
 function mockHand(
@@ -31,6 +33,70 @@ describe("ControllerLock", () => {
 
   beforeEach(() => {
     lock = new ControllerLock();
+  });
+
+  describe("committed ownership integration", () => {
+    const size = { width: 1280, height: 720 };
+    function person(id: number, x: number) {
+      const point = (px: number, y: number) => ({ x: px, y, z: 0, visibility: 1 });
+      const hand = mockHand(id, "Open_Palm", 1, x, 0.4);
+      const landmarks = Array.from({ length: 478 }, () => point(x, 0.25));
+      landmarks[FACE.LEFT_EYE_OUTER] = point(x + 0.04, 0.22);
+      landmarks[FACE.RIGHT_EYE_OUTER] = point(x - 0.04, 0.22);
+      const face: TrackedFace = { id, landmarks, stale: false };
+      const pose = Array.from({ length: 33 }, () => point(x, 0.25));
+      pose[11] = point(x - 0.1, 0.5); pose[12] = point(x + 0.1, 0.5);
+      pose[15] = point(x, 0.4); pose[16] = point(x + 0.1, 0.65);
+      return { hand, face, pose };
+    }
+
+    it("reads a committed track without rerunning matching when competitors appear", () => {
+      const a = person(1, 0.3), b = person(2, 0.7);
+      const ownership = new OwnershipResolver();
+      lock.acquireLock({ requiredHoldMs: 0 });
+      lock.update([a.hand], 0);
+      for (const now of [0, 100, 200]) {
+        ownership.observe([a.hand], [a.face], [a.pose], size, now);
+        lock.resolveOwnership(ownership, [a.hand], [a.face], now, true);
+      }
+      expect(lock.ownershipState).toBe("committed");
+      const observe = vi.spyOn(ownership, "observe");
+      for (const now of [250, 300, 400]) {
+        lock.update([b.hand, a.hand], now);
+        const { target, events } = lock.resolveOwnership(ownership, [b.hand, a.hand], [b.face, a.face], now, true);
+        expect(target).toMatchObject({ status: "confirmed", commitState: "committed", handId: 1, faceId: 1 });
+        expect(events).toEqual([]);
+      }
+      expect(observe).not.toHaveBeenCalled();
+      observe.mockRestore();
+    });
+
+    it("keeps candidate selection order when several hands are pending", () => {
+      const a = person(1, 0.3), b = person(2, 0.7);
+      const ownership = new OwnershipResolver();
+      ownership.observe([a.hand, b.hand], [a.face, b.face], [a.pose, b.pose], size, 0);
+      expect(ownership.getPairState(1)).toBe("pending");
+      expect(ownership.getPairState(2)).toBe("pending");
+      lock.acquireLock({ requiredHoldMs: 0 });
+      lock.update([b.hand, a.hand], 0);
+      const { target } = lock.resolveOwnership(ownership, [a.hand, b.hand], [a.face, b.face], 0, true);
+      expect(lock.publicState).toEqual({ kind: "locked", handId: 2 });
+      expect(target).toMatchObject({ handId: 2, commitState: "pending" });
+      expect(lock.update([a.hand, b.hand], 100).controller?.id).toBe(2);
+      lock.release();
+      expect(lock.update([a.hand, b.hand], 200).controller?.id).toBe(1);
+    });
+
+    it("ignores a foreign release and requires explicit ownership state", () => {
+      lock.acquireLock({ requiredHoldMs: 0 });
+      lock.update([mockHand(1)], 0);
+      expect(lock.syncOwnership({
+        status: "pending", commitState: "released", handId: 2, faceId: null, observedAt: null,
+      }, "active_zone")).toEqual([]);
+      expect(lock.publicState).toEqual({ kind: "locked", handId: 1 });
+      lock.syncOwnership({ status: "confirmed", handId: 1, faceId: 7, observedAt: 0 });
+      expect(lock.ownershipState).toBe("unmatched");
+    });
   });
 
   describe("automatic interaction session", () => {

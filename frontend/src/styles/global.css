@@ -156,6 +156,10 @@ h2 {
   pointer-events: none;
 }
 
+.vision-debug-layer {
+  z-index: 5;
+}
+
 .camera-message {
   position: absolute;
   inset: 0;
