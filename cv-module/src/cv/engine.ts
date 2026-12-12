@@ -34,6 +34,8 @@ export interface EngineConfig {
   numFaces: number;
   /** Run face landmarks every N frames (faces move slower than hands). */
   faceEveryNFrames: number;
+  /** Retain the same face ID and its stickers through temporary occlusion. */
+  faceTrackHoldMs: number;
   delegate: "GPU" | "CPU";
   wasmPath: string;
   gestureModel: string;
@@ -54,8 +56,9 @@ export const DEFAULT_ENGINE: EngineConfig = {
   commitTracking: COMMIT_TRACKING.enabled,
   inputQuality: INPUT_QUALITY.enabled,
   numHands: 4,
-  numFaces: 4,
+  numFaces: 6,
   faceEveryNFrames: 2,
+  faceTrackHoldMs: 2500,
   delegate: "GPU",
   wasmPath: "/mediapipe/wasm",
   gestureModel: "/mediapipe/models/gesture_recognizer.task",
@@ -68,7 +71,7 @@ export const DEFAULT_ENGINE: EngineConfig = {
   cursorFilter: { minCutoff: 1.0, beta: 5.0 },
   pinch: DEFAULT_PINCH,
   point: DEFAULT_POINT,
-  controller: DEFAULT_CONTROLLER,
+  controller: { ...DEFAULT_CONTROLLER, dwellMs: 500 },
 };
 
 /** Common interface of the real engine and the mouse mock, so the UI can swap them. */
@@ -104,8 +107,10 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
   // the face track stays alive long enough for useStickers to recover the same ID.
   // With faceEveryNFrames=2 there
   // is an extra ~33ms polling lag per frame, so 2500ms gives comfortable headroom.
-  private faceTracker = new IdTracker<NormalizedLandmark[]>(0.11, 2500, { predictionMs: 100, deferAmbiguous: true });
+  private faceTracker: IdTracker<NormalizedLandmark[]>;
   private faceTrackingActive = false;
+  private debugPose = false;
+  private faceStickers = new Map<number, { stickerIds: string[]; stickerCommittedAt: number }>();
   private controller: ControllerLock;
   private pinch: PinchDetector;
   private point: PointDetector;
@@ -131,11 +136,17 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
   ) {
     super();
     this.cfg = { ...DEFAULT_ENGINE, ...cfg };
+    if (this.cfg.commitTracking) {
+      this.cfg.numFaces = Math.max(6, this.cfg.numFaces);
+      this.cfg.numPoses = Math.max(4, this.cfg.numPoses);
+      this.cfg.numHands = Math.max(2, this.cfg.numHands);
+    }
     this.cfg.stableOwnership = !this.cfg.commitTracking && Boolean(this.cfg.stableOwnership);
     if (this.cfg.commitTracking || this.cfg.stableOwnership) {
       this.handTracker = new IdTracker<RawHand>(0.15, this.cfg.controller.lostTimeoutMs,
         { predictionMs: 100, deferAmbiguous: true, recoveryDistance: 0.26 });
     }
+    this.faceTracker = new IdTracker<NormalizedLandmark[]>(0.11, this.cfg.faceTrackHoldMs, { predictionMs: 100, deferAmbiguous: true });
     if (this.cfg.inputQuality) this.roi = new ROIProcessor();
     this.controller = new ControllerLock(this.cfg.controller);
     this.ownership = this.cfg.commitTracking
@@ -200,6 +211,7 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
   }
 
   setObservationListener(listener?: (sample: OwnershipObservation | null) => void) {
+    this.debugPose = Boolean(listener);
     this.ownership.setObservationListener(listener);
   }
 
@@ -213,6 +225,22 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
   /** Configures lock acquisition options (e.g. bypass hold-time for warm re-entry). */
   acquireLock(options?: AcquireControllerOptions): void {
     this.controller.acquireLock(options);
+  }
+
+  setStickerDwellFace(faceId: number | null): void {
+    this.ownership.setStickerDwellFace(faceId);
+  }
+
+  /** Mirror the renderer's per-face placements; leaving the zone never clears these. */
+  setFaceStickers(placements: { faceId: number; id: string }[], now = performance.now()): void {
+    const grouped = new Map<number, string[]>();
+    for (const item of placements) grouped.set(item.faceId, [...(grouped.get(item.faceId) ?? []), item.id]);
+    for (const id of this.faceStickers.keys()) if (!grouped.has(id)) this.faceStickers.delete(id);
+    for (const [id, ids] of grouped) {
+      const stickerIds = ids.sort(), previous = this.faceStickers.get(id);
+      if (!previous || previous.stickerIds.join("|") !== stickerIds.join("|"))
+        this.faceStickers.set(id, { stickerIds, stickerCommittedAt: now });
+    }
   }
 
   /** Prioritize fresh face anchors while stickers are on screen. */
@@ -286,7 +314,7 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
       this.ownership.commitState === "committed" &&
       activeControllerHandId !== null &&
       hands.every(h => h.id === activeControllerHandId);
-    const poseUpdated = this.pose !== null && hands.length > 0 && !onlyCommittedHandVisible &&
+    const poseUpdated = this.pose !== null && hands.length > 0 && (!onlyCommittedHandVisible || this.debugPose) &&
       now - this.lastPoseAt >= this.cfg.poseIntervalMs;
     const faceRecent = now - this.lastFaceAt < 45 && this.faces.some(f => !f.stale);
     const fullScanDue = this.cfg.inputQuality && !crop && (!interactionFull ||
@@ -297,14 +325,18 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
       (this.frameCount % this.cfg.faceEveryNFrames === 0 && (!poseUpdated || !faceRecent));
     if (faceUpdated) {
       this.lastFaceAt = now;
-      const f = face.detectForVideo(image, now);
-      this.faceTracker.update(f.faceLandmarks.map(toSelfie), (lm) => lm[FACE.NOSE_TIP], now);
+      // Face/sticker tracking always covers the full camera, independently of hand ROI.
+      const f = face.detectForVideo(this.video, now);
+      this.faceTracker.update(f.faceLandmarks.map(mirror), (lm) => lm[FACE.NOSE_TIP], now);
       // Keep faces missed recently (e.g. hidden by the hand placing a hat) at their last
       // position, so stickers stay on and can still be dropped onto them.
       this.faces = this.faceTracker
         .alive()
         .map((t) => ({ id: t.id, landmarks: t.item, stale: t.lastSeen !== now, lastSeen: t.lastSeen }));
     }
+    this.faces = this.faces.map(face => ({ ...face, stickerIds: this.faceStickers.get(face.id)?.stickerIds ?? [],
+      stickerCommittedAt: this.faceStickers.get(face.id)?.stickerCommittedAt }));
+    if (this.cfg.commitTracking) this.ownership.updateFaces(this.faces, now);
     if (this.roi) {
       if (faceUpdated) this.faceBands = this.faceDistance.measure(this.faces);
       this.roi.observe(this.faces, hands);
@@ -328,7 +360,8 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
     const t3 = performance.now();
 
     // 3. Who is in control?
-    const { controller, events } = this.controller.update(hands, now);
+    const acquisitionHands = this.cfg.commitTracking && this.pose ? this.ownership.acquisitionHands(hands, this.faces, now) : hands;
+    const { controller, events } = this.controller.update(hands, now, undefined, acquisitionHands);
     if (this.cfg.commitTracking || this.cfg.stableOwnership) {
       // Activation continues the same open-palm session that started while arming.
       if (events.some(e => e.type === "release")) this.ownership.reset();
@@ -387,6 +420,7 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
     }
     const handBands = this.roi ? this.handDistance.measure(hands) : null;
     this.emit("frame", {
+      detectionLimits: { hands: this.cfg.numHands, faces: this.cfg.numFaces, poses: this.cfg.numPoses },
       ...(handBands && { inputQuality: {
         faceDistances: this.faceBands, handDistances: handBands,
         relativeDistance: (controllerTarget.faceId === null ? null : this.faceBands.get(controllerTarget.faceId))

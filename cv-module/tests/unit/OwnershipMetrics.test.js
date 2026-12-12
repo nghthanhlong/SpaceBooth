@@ -17,10 +17,11 @@ describe("ownership comparison metrics", () => {
     metrics.event({ type: "sticker_applied", at: 450, handId: 1, faceId: 2 });
     metrics.event({ type: "released", at: 650, handId: 1, faceId: 2, reason: "continuity" });
     metrics.event({ type: "released", at: 750, handId: 2, faceId: 3, reason: "active_zone" });
+    metrics.event({ type: "released", at: 800, handId: 3, faceId: 4, reason: "handoff" });
     expect(write).toHaveBeenCalledWith(expect.objectContaining({ mode: "commit", type: "committed", marginPercent: 50 }));
     expect(metrics.frame(frame(), 5000)).toMatchObject({
       type: "summary", mode: "commit", entryAttempts: 3, commits: 1, entryCommitRate: 1 / 3,
-      releases: { continuity: 1, active_zone: 1 }, dwellPauses: 1, dwellResumes: 1,
+      releases: { continuity: 1, active_zone: 1, handoff: 1 }, dwellPauses: 1, dwellResumes: 1,
       placements: 1, meanProcessingMs: 8, targetChangesWithoutRelease: 0,
     });
   });

@@ -12,7 +12,7 @@ vi.mock("@mediapipe/tasks-vision", () => ({
   FaceLandmarker: { createFromOptions: vi.fn(async () => ({ detectForVideo: models.face })) },
   PoseLandmarker: { createFromOptions: models.loadPose },
 }));
-const p = (x: number, y: number) => ({ x, y, z: 0, visibility: 1 });
+const p = (x: number, y: number) => ({ x, y, z: 0, visibility: 1, presence: 1 });
 
 describe("ownership pipeline", () => {
   beforeEach(() => {
@@ -31,11 +31,11 @@ describe("ownership pipeline", () => {
   });
   afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
 
-  function engine(inputQuality = false, stableOwnership = false, commitTracking = true) {
+  function engine(inputQuality = false, stableOwnership = false, commitTracking = true, dwellMs = 200) {
     const video = { videoWidth: 1280, videoHeight: 720, requestVideoFrameCallback: vi.fn() };
     const engine = new CvEngine(video as unknown as HTMLVideoElement, {
       inputQuality, stableOwnership, commitTracking,
-      controller: { ...DEFAULT_ENGINE.controller, dwellMs: 200 },
+      controller: { ...DEFAULT_ENGINE.controller, dwellMs },
     });
     const frames: FrameInfo[] = [];
     engine.on("frame", frame => frames.push(frame));
@@ -290,8 +290,57 @@ describe("ownership pipeline", () => {
     expect(frames[3].ownershipState).toBe("committed");
     models.gesture.mockImplementation(() => handAt(0.75));
     tick(267);
-    expect(frames[4].ownershipState).toBe("released");
+    expect(frames[4].ownershipState).toBe("committed"); // x=0.25 is inside the expanded hand zone.
+    models.gesture.mockImplementation(() => handAt(0.85));
+    tick(300);
+    expect(frames[5].ownershipState).toBe("released");
     expect(releases).toHaveLength(1);
     e.stop();
   });
+  it("retains per-face sticker state through 45 missed detections and control release", async () => {
+    const { engine: e, frames, tick } = engine();
+    await e.start();
+    e.setFaceTrackingActive(true);
+    tick(1); tick(101); tick(201);
+    e.setFaceStickers([{ faceId: 1, id: "1:hat" }], 201);
+    const detected = models.face.getMockImplementation()!;
+    models.face.mockReturnValue({ faceLandmarks: [] });
+    for (let i = 1; i <= 45; i++) tick(201 + i * 33);
+    expect(frames.at(-1)?.faces).toContainEqual(expect.objectContaining({ id: 1, stale: true, stickerIds: ["1:hat"] }));
+    e.releaseControl();
+    models.face.mockImplementation(detected);
+    tick(1801);
+    expect(frames.at(-1)?.faces).toContainEqual(expect.objectContaining({ id: 1, stale: false, stickerIds: ["1:hat"] }));
+    expect(e.cfg.numFaces).toBeGreaterThanOrEqual(6);
+    expect(frames.at(-1)?.detectionLimits).toEqual({ faces: 6, hands: 4, poses: 4 });
+    e.stop();
+  });
+
+  it("finishes the default 500ms controller dwell after ownership commits at 200ms", async () => {
+    const { engine: e, frames, tick } = engine(false, false, true, DEFAULT_ENGINE.controller.dwellMs);
+    await e.start();
+    tick(1); tick(101); tick(201);
+    expect(frames.at(-1)?.controller.kind).toBe("arming");
+    expect(frames.at(-1)?.ownershipState).toBe("committed");
+    tick(301); tick(401); tick(501);
+    expect(frames.at(-1)?.controller).toEqual({ kind: "locked", handId: 1 });
+    expect(frames.at(-1)?.controllerTarget).toMatchObject({ status: "confirmed", faceId: 1 });
+    expect(models.pose).toHaveBeenCalledTimes(3);
+    e.stop();
+  });
+
+  it("runs global face detection on the camera even when the idle ROI requests a crop", async () => {
+    const { engine: e, frames, tick } = engine(true);
+    await e.start();
+    const roi = (e as unknown as { roi: { prepare: () => unknown } }).roi;
+    const cropImage = {};
+    vi.spyOn(roi, "prepare").mockReturnValue({ image: cropImage, x: 0.2, y: 0.1, width: 0.5, height: 0.5 });
+    models.gesture.mockReturnValue({ landmarks: [], gestures: [], handedness: [] });
+    tick(1);
+    expect(models.face.mock.calls[0][0]).toBe(models.gesture.mock.calls[0][0]);
+    expect(models.face.mock.calls[0][0]).not.toBe(cropImage);
+    expect(frames[0].faces[0].landmarks[FACE.NOSE_TIP].x).toBeCloseTo(0.7);
+    e.stop();
+  });
+
 });

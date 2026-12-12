@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { visionDebugEnabled } from "../../config/visionDebug";
+import { visionDebug, visionDebugEnabled } from "../../config/visionDebug";
 import { VisionDiagnostics, drawDiagnostics } from "../../core/debug/overlay";
 import { qualityEnabled, qualityMetricsEnabled, stableOwnership, commitTracking, legacyOwnershipStability, ownershipMetrics } from "../../config/camera";
 import { CvEngine, QualityMetrics, DEFAULT_ENGINE } from "spacebooth-cv";
@@ -495,7 +495,8 @@ export default function CameraStage({
       inputQuality: qualityEnabled,
       stableOwnership,
       commitTracking,
-      numHands: 4, numFaces: 4, numPoses: 4,
+      numHands: 4, numFaces: 6, numPoses: 4,
+      ownership: { ...DEFAULT_ENGINE.ownership, activeZone: visionDebug.activeZone },
       controller: {
         ...DEFAULT_ENGINE.controller,
         countdownMs: COUNTDOWN_MS,
@@ -508,6 +509,8 @@ export default function CameraStage({
       engine.on("frame", (data) => {
         if (!active) return;
 
+        engine.setFaceStickers(bridge?.getFaceStickers?.() ?? []);
+        engine.setStickerDwellFace(bridge?.getStickerDwellFace?.() ?? null);
         dataRef.current = data;
         frameAtRef.current = performance.now();
         metrics?.frame(data, frameAtRef.current);
@@ -569,7 +572,7 @@ export default function CameraStage({
 
   useEffect(() => {
     if (!visionDebugOn) return;
-    const debug = new VisionDiagnostics(DEFAULT_ENGINE.ownership, legacyOwnershipStability);
+    const debug = new VisionDiagnostics(engineRef.current?.cfg.ownership ?? DEFAULT_ENGINE.ownership, legacyOwnershipStability);
     diagnostics.current = debug;
     const engine = engineRef.current;
     engine?.setObservationListener(debug.observe);

@@ -20,7 +20,7 @@ const PANELS = [
   { id: "placed", label: "Đã dán" },
 ];
 
-const DWELL_DURATION_MS = 700;
+const DWELL_DURATION_MS = 500;
 const MAX_STABLE_SPEED = 1.4; // px/ms threshold to prevent dwelling during fast hand swipes
 
 function stickerResultMessage(result, kind) {
@@ -73,6 +73,7 @@ export default function BoothPage() {
   // Real-time tracking refs for Dwell
   const debugDwell = useRef({ state: "reset", ms: 0, duration: DWELL_DURATION_MS });
   const dwellTargetRef = useRef(null);
+  const getStickerDwellFace = useCallback(() => dwellTargetRef.current?.kind ? dwellTargetRef.current.faceId : null, []);
   const dwellCooldownUntilRef = useRef(0);
   const displayCursorRef = useRef(null);
   const lastPointRef = useRef(null);
@@ -91,6 +92,7 @@ export default function BoothPage() {
     drawStickers,
     renderFaceEffects,
     getEffectNotice,
+    getFaceStickers,
     getTrackingStatus,
     validateSnapshotTransforms,
     getDebugInfo,
@@ -197,7 +199,7 @@ export default function BoothPage() {
         message = `Đang nhận quyền: ${Math.round(data.controller.progress * 100)}%`;
       } else if (data.controller.kind === "locked") {
         if (data.pointing) {
-          message = "Đang trỏ ngón tay — giữ yên 0.7s để tự động chọn.";
+          message = "Đang trỏ ngón tay — giữ yên 0.5s để tự động chọn.";
         } else {
           message = "Đã nhận quyền — giơ ngón trỏ để trỏ vào sticker.";
         }
@@ -206,7 +208,7 @@ export default function BoothPage() {
       const confirmedFace = confirmedStickerFace(data, now);
       if (data.controller.kind === "locked") {
         message = confirmedFace !== null
-          ? "Sticker sẽ dán vào bạn. Trỏ và giữ 0,7 giây để chọn."
+          ? "Sticker sẽ dán vào bạn. Trỏ và giữ 0,5 giây để chọn."
           : data.controllerTarget?.status === "unavailable"
             ? "Không tải được nhận diện cơ thể. Dùng chuột chọn mặt để dán sticker."
             : data.controllerTarget?.commitState === "committed"
@@ -321,7 +323,7 @@ export default function BoothPage() {
 
   /**
    * Main interaction loop:
-   * Pointing Detection -> Stable Velocity Check -> 700ms Dwell Progress -> Smart Snap-to-Face.
+   * Pointing Detection -> Stable Velocity Check -> 500ms Dwell Progress -> Smart Snap-to-Face.
    */
   useEffect(() => {
     let animationId;
@@ -452,7 +454,7 @@ export default function BoothPage() {
           button.classList.toggle("is-dwelling", progress > 0.05);
           cursorRef.current?.classList.toggle("is-dwelling", progress > 0.05);
 
-          // Dwell completed: 700ms held!
+          // Dwell completed: 500ms held!
           if (progress >= 1) {
             button.style.setProperty("--dwell-progress", "0");
             button.classList.remove("is-dwelling");
@@ -584,6 +586,8 @@ export default function BoothPage() {
       drawStickers,
       renderFaceEffects,
       getEffectNotice,
+      getFaceStickers,
+      getStickerDwellFace,
       drawFaceTarget,
       clearStickers,
       reportPhotos,
@@ -599,6 +603,8 @@ export default function BoothPage() {
       drawStickers,
       renderFaceEffects,
       getEffectNotice,
+      getFaceStickers,
+      getStickerDwellFace,
       drawFaceTarget,
       clearStickers,
       reportPhotos,
@@ -727,7 +733,7 @@ export default function BoothPage() {
                       <ol className="instructions">
                         <li>Giữ bàn tay mở để nhận quyền điều khiển.</li>
                         <li>Giơ ngón trỏ để trỏ vào sticker hoặc nút.</li>
-                        <li>Giữ yên ngón trỏ trong 0.7s để chọn.</li>
+                        <li>Giữ yên ngón trỏ trong 0.5s để chọn.</li>
                         <li>Sticker tự động dán lên khuôn mặt của bạn!</li>
                         <li>Giơ chữ V để đếm ngược chụp ảnh.</li>
                       </ol>

@@ -45,6 +45,7 @@ export default function useStickers(customConfig = {}) {
   const effectFacesRef = useRef(new Map());
   useEffect(() => () => { warpRendererRef.current?.dispose(); warpRendererRef.current = null; baldRendererRef.current?.dispose(); baldRendererRef.current=null; }, []);
   const targetRef = useRef(null);
+  const getFaceStickers = useCallback(() => placementsRef.current.map(({ id, faceId }) => ({ id, faceId })), []);
 
   // Persistent sticker transforms & tracking state storage
   const preservedTransformsRef = useRef(new Map());
@@ -622,6 +623,7 @@ export default function useStickers(customConfig = {}) {
     drawStickers,
     renderFaceEffects,
     getEffectNotice,
+    getFaceStickers,
     getTrackingStatus,
     validateSnapshotTransforms,
     getDebugInfo,

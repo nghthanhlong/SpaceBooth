@@ -164,7 +164,14 @@ export function drawDiagnostics(canvas, debug, frame, dwell, now) {
   ctx.fillRect(...rect);
   ctx.strokeRect(...rect);
   label(rect[0], rect[1] + 16, frame.ownershipDebug?.activeZone
-    ? "active zone" : "zone guide (release disabled)", "#67e8f9");
+    ? "face zone" : "zone guide (release disabled)", "#67e8f9");
+  const handZone = frame.ownershipDebug?.handZone;
+  if (handZone) {
+    ctx.strokeStyle = "#c4b5fd";
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(x(handZone.xMin), y(handZone.yMin), x(handZone.xMax) - x(handZone.xMin), y(handZone.yMax) - y(handZone.yMin));
+    label(x(handZone.xMin), y(handZone.yMax) - 3, "hand zone", "#c4b5fd");
+  }
 
   function line(a, b, color, dashed = false) {
     ctx.strokeStyle = color;
@@ -176,6 +183,14 @@ export function drawDiagnostics(canvas, debug, frame, dwell, now) {
   }
   const poses = debug.sample && now - debug.sample.at <= debug.config.maxAgeMs ? debug.sample.poses : [];
   for (const pose of poses) {
+    for (const index of [15, 16]) {
+      const wrist = pose[index];
+      if (!wrist || !Number.isFinite(wrist.x) || !Number.isFinite(wrist.y)) continue;
+      const valid = wrist.visibility > debug.config.wristConfidence && wrist.presence > debug.config.wristConfidence;
+      label(x(wrist.x), y(wrist.y) - 3,
+        `wrist v=${wrist.visibility?.toFixed(2) ?? "?"} p=${wrist.presence?.toFixed(2) ?? "missing"}${valid ? "" : " rejected"}`,
+        valid ? "#93c5fd" : "#fb5058");
+    }
     for (const [a, b] of [[0, 11], [0, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16]]) {
       if (pose[a]?.visibility >= debug.config.minConfidence && pose[b]?.visibility >= debug.config.minConfidence) {
         line(pose[a], pose[b], "#93c5fd");
@@ -199,8 +214,17 @@ export function drawDiagnostics(canvas, debug, frame, dwell, now) {
       detailsByFace.set(link.faceId, link);
     }
     if (!wrist) continue;
-    line(wrist, { x: box.cx, y: box.cy }, palette[link.status],
-      isCommit ? link.status !== "committed" : link.status !== "confirmed");
+    const chain = frame.ownershipDebug?.chains?.find(c => c.handId === link.handId && c.faceId === link.faceId);
+    if (chain?.source === "pose") {
+      const points = [{ x: box.cx, y: box.cy }, chain.nose, chain.shoulder, chain.elbow, chain.wrist, wrist].filter(Boolean);
+      for (let i = 1; i < points.length; i++) line(points[i - 1], points[i], palette[link.status], link.status !== "committed");
+      label(x(chain.wrist.x), y(chain.wrist.y) + 15,
+        `wrist v=${chain.wristVisibility.toFixed(2)} p=${chain.wristPresence.toFixed(2)}`, palette[link.status]);
+    } else if (chain?.source === "fallback") {
+      label(x(wrist.x), y(wrist.y) + 15, `H${link.handId} -> F${link.faceId} fallback`, palette[link.status]);
+    } else if (!isCommit) {
+      line(wrist, { x: box.cx, y: box.cy }, palette[link.status], link.status !== "confirmed");
+    }
     if (link.gap != null) label(x((wrist.x + box.cx) / 2), y((wrist.y + box.cy) / 2),
       `Δ ${link.gap.toFixed(1)}%`, colors.ambiguous);
   }
@@ -222,6 +246,10 @@ export function drawDiagnostics(canvas, debug, frame, dwell, now) {
       : age;
     const dashed = isCommit ? status === "pending" || status === "released" : status === "stale" || status === "ambiguous";
     boxOutline(box, palette[status], dashed, 2);
+    const zoneState = frame.ownershipDebug?.faces?.find(face => face.faceId === id);
+    if (zoneState) label(x(box.x), y(box.y) + box.h * scale + 15,
+      `${zoneState.status} (${zoneState.status === "COOLDOWN" ? "cooldown" : zoneState.eligible ? "eligible" :
+        zoneState.stickerLocked ? "sticker_locked" : "ineligible"}) ${Math.round(zoneState.coverage * 100)}%`, palette[status]);
     const band = frame.inputQuality?.faceDistances.get(id);
     label(x(box.x), y(box.y) - 3, "F" + id + " " + status + " " + info + " " +
       Math.round(box.w) + "\u00d7" + Math.round(box.h) + "px" + (band ? " " + band : ""), palette[status]);
@@ -272,7 +300,7 @@ export function drawDiagnostics(canvas, debug, frame, dwell, now) {
   const fps = frame.stats.fps;
   label(6, 18, `FPS ${fps.toFixed(1)} | ${width}×${height}`, fps < 30 ? "#facc15" : "white");
   const live = frame.faces.filter(face => !face.stale).length;
-  label(6, 36, `hands ${frame.hands.length} / faces ${live} live + ${boxes.size - live} stale / poses ${poses.length}`, "white");
-  label(6, 54, `dwell ${dwell?.ms ?? 0}/${dwell?.duration ?? 700}ms ${dwell?.state ?? "reset"}`, "white");
+  label(6, 36, `hands ${frame.hands.length} / faces ${live} live + ${boxes.size - live} stale / poses ${poses.length}/${frame.detectionLimits?.poses ?? "?"}`, "white");
+  label(6, 54, `dwell ${dwell?.ms ?? 0}/${dwell?.duration ?? 500}ms ${dwell?.state ?? "reset"}`, "white");
   label(6, 72, `relativeDistance ${distance}${frame.inputQuality ? " | " + frame.inputQuality.scan : ""}`, "white");
 }

@@ -99,7 +99,7 @@ export class OwnershipMetrics {
     this.processingMs = 0;
     this.entries = 0;
     this.commits = 0;
-    this.releases = { continuity: 0, active_zone: 0 };
+    this.releases = { continuity: 0, active_zone: 0, handoff: 0 };
     this.pauses = 0;
     this.resumes = 0;
     this.placements = 0;

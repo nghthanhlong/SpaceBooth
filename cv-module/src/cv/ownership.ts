@@ -1,3 +1,5 @@
+import { handZone, inside, zoneMembership } from "./activeZone";
+import { entryMargin, matchBodies } from "./poseOwnership";
 import { FACE, HAND } from "./landmarks";
 import type {
   ControllerState,
@@ -6,6 +8,8 @@ import type {
   OwnershipCommitState,
   OwnershipMode,
   OwnershipDebug,
+  OwnershipFaceDebug,
+  OwnershipChainDebug,
   OwnershipTrackDebug,
   OwnershipTransition,
   TrackedFace,
@@ -58,13 +62,29 @@ export interface OwnershipConfig {
   commitFaceBaseRadius: number;
   /** Commit phase: grace window (ms) holding committed state through temporary occlusion/loss. */
   commitGraceMs: number;
-  /** Optional active zone; when set, committed hand leaving this box releases immediately. */
+  wristConfidence: number;
+  maxArmSegment: number;
+  zoneEnterCoverage: number;
+  zoneExitCoverage: number;
+  handZonePadding: number;
+  fallbackHorizontal: number;
+  fallbackVertical: number;
+  postCommitCooldownMs: number;
+  /** Face authorization zone. Hands use a separately expanded box. */
   activeZone: ActiveZoneBox | null;
 }
 
 export const DEFAULT_OWNERSHIP: OwnershipConfig = {
   minConfidence: 0.6,
-  wristRadius: 0.35,
+  wristRadius: 0.5,
+  wristConfidence: 0.65,
+  maxArmSegment: 1.6,
+  zoneEnterCoverage: 0.7,
+  zoneExitCoverage: 0.4,
+  handZonePadding: 0.25,
+  fallbackHorizontal: 2.5,
+  fallbackVertical: 3.5,
+  postCommitCooldownMs: 4000,
   faceRadius: 1,
   ambiguityRatio: 0.7,
   entryMargin: 0.45,
@@ -84,7 +104,7 @@ type Arm = { side: number; elbowX: number; elbowY: number; wristX: number; wrist
 type Edge = { source: number; target: number; cost: number };
 type ScaleSnapshot = { shoulderWidthPx: number; eyeWidthPx: number };
 
-export type ReleaseReason = "continuity" | "active_zone";
+export type ReleaseReason = "continuity" | "active_zone" | "handoff";
 
 interface CommittedPair {
   handId: number;
@@ -129,10 +149,6 @@ function distancePx(a: { x: number; y: number }, b: { x: number; y: number }, si
   return Math.hypot((a.x - b.x) * size.width, (a.y - b.y) * size.height);
 }
 
-function inActiveZone(p: { x: number; y: number }, zone: ActiveZoneBox): boolean {
-  return p.x >= zone.xMin && p.x <= zone.xMax && p.y >= zone.yMin && p.y <= zone.yMax;
-}
-
 function crossesFace(hand: TrackedHand, face: TrackedFace): boolean {
   const left = face.landmarks[234], right = face.landmarks[454];
   const forehead = face.landmarks[FACE.FOREHEAD], chin = face.landmarks[152];
@@ -171,6 +187,12 @@ export class OwnershipResolver {
   private attempts = new Set<number>();
   private recentReleases = new Map<number, OwnershipTrackDebug>();
   private onTransition?: (event: OwnershipTransition) => void;
+
+  private zoneFaces = new Map<number, OwnershipFaceDebug>();
+  private chains: OwnershipChainDebug[] = [];
+  private softLockedFace: number | null = null;
+  private softLockContenders = new Set<number>();
+  private stickerDwellFace: number | null = null;
 
   private armByHand = new Map<number, Arm>();
   protected disputed = new Set<number>();
@@ -216,7 +238,8 @@ export class OwnershipResolver {
         ...(committed && { anchors: { wrist: { ...committed.anchors.wrist }, face: { ...committed.anchors.face } } }),
       };
     });
-    return { mode: this.mode, tracks, releases: [...this.recentReleases.values()], activeZone: this.cfg.activeZone };
+    return { mode: this.mode, tracks, releases: [...this.recentReleases.values()], activeZone: this.cfg.activeZone,
+      ...(this.mode === "commit" && { faces: [...this.zoneFaces.values()], chains: this.chains, handZone: handZone(this.cfg) }) };
   }
 
   get enrolledFaceId(): number | null {
@@ -260,6 +283,10 @@ export class OwnershipResolver {
   }
 
   reset() {
+    this.softLockedFace = null;
+    this.softLockContenders.clear();
+    this.stickerDwellFace = null;
+    this.chains = [];
     this.pairs.clear();
     this.candidates.clear();
     this.attempts.clear();
@@ -277,6 +304,8 @@ export class OwnershipResolver {
   }
 
   beginAcquisition() {
+    this.softLockedFace = null;
+    this.softLockContenders.clear();
     this.committed = null;
     this.released = null;
     this.palmEvidence = null;
@@ -288,6 +317,11 @@ export class OwnershipResolver {
     if (this.observedAt === now) return;
     this.observedAt = now;
     this.lastSize = size;
+
+    if (this.mode === "commit") {
+      this.observeCommit(hands, faces, poses, size, now);
+      return;
+    }
 
     const visible = (p: NormalizedLandmark | undefined, minConf = this.cfg.minConfidence) =>
       finitePoint(p) && p.visibility >= minConf;
@@ -434,7 +468,6 @@ export class OwnershipResolver {
       this.candidates.set(hand.id, candidate);
       if (!this.attempts.has(hand.id)) {
         this.attempts.add(hand.id);
-        if (this.mode === "commit") this.onTransition?.({ type: "entry_started", at: now, ...candidate, lostFrames: 0 });
       }
     }
     for (const id of this.attempts) {
@@ -522,6 +555,97 @@ export class OwnershipResolver {
     });
   }
 
+  /** Refresh authorization every camera frame, even when pose inference is skipped. */
+  updateFaces(faces: TrackedFace[], now: number) {
+    for (const id of this.zoneFaces.keys()) if (!faces.some(f => f.id === id)) this.zoneFaces.delete(id);
+    for (const face of faces) {
+      const previous = this.zoneFaces.get(face.id);
+      const membership = face.stale ? { eligible: previous?.eligible ?? false, coverage: previous?.coverage ?? 0 } :
+        zoneMembership(face, this.cfg, previous?.eligible);
+      const cooldown = face.stickerCommittedAt != null && now - face.stickerCommittedAt < this.cfg.postCommitCooldownMs;
+      this.zoneFaces.set(face.id, { faceId: face.id, ...membership,
+        stickerLocked: Boolean(face.stickerIds?.length),
+        status: !membership.eligible ? "OUT_ZONE" : cooldown ? "COOLDOWN" : "IN_ZONE" });
+    }
+    if (this.softLockedFace !== null && !this.zoneFaces.get(this.softLockedFace)?.eligible) this.softLockedFace = null;
+  }
+
+  setStickerDwellFace(faceId: number | null) {
+    this.stickerDwellFace = faceId;
+  }
+
+  /** Controller acquisition uses these hands; group capture still sees all hands. */
+  acquisitionHands(hands: TrackedHand[], faces: TrackedFace[], now: number): TrackedHand[] {
+    if (this.mode !== "commit") return hands;
+    const zone = handZone(this.cfg);
+    const ownerId = (handId: number) => this.committed?.handId === handId ? this.committed.faceId : this.pairs.get(handId)?.faceId;
+    const ranked = hands.filter(hand => {
+      const faceId = ownerId(hand.id), pair = this.pairs.get(hand.id);
+      const fresh = this.committed?.handId === hand.id || (pair && now - pair.seen <= this.cfg.maxAgeMs);
+      return faceId !== undefined && fresh && this.zoneFaces.get(faceId)?.eligible &&
+        (!zone || inside(hand.landmarks[HAND.WRIST], zone)) && faces.some(f => f.id === faceId && !f.stale);
+    });
+    const priority = (hand: TrackedHand) => {
+      const faceId = ownerId(hand.id)!;
+      const face = this.zoneFaces.get(faceId)!;
+      if (faceId === this.softLockedFace) return -1;
+      return face.status === "COOLDOWN" ? 2 : face.stickerLocked ? 1 : 0;
+    };
+    return ranked.sort((a, b) => priority(a) - priority(b));
+  }
+
+  private observeCommit(hands: TrackedHand[], faces: TrackedFace[], poses: NormalizedLandmark[][],
+    size: FrameSize, now: number) {
+    this.updateFaces(faces, now);
+    const live = faces.filter(f => !f.stale);
+    const eligible = new Set(live.filter(f => this.zoneFaces.get(f.id)?.eligible).map(f => f.id));
+    const softLock = this.softLockedFace !== null && this.lockedHand !== null ?
+      { handId: this.lockedHand, faceId: this.softLockedFace, contenders: this.softLockContenders } : undefined;
+    const result = matchBodies(hands, live, eligible, poses, size, this.cfg, this.committed, softLock);
+    this.disputed.clear();
+    this.lastCandidateHands.clear();
+    this.candidates.clear();
+    const next = new Map<number, Pair>();
+    for (const hand of hands) {
+      if (hand.id === this.committed?.handId) continue;
+      const match = result.matches.find(m => m.handId === hand.id);
+      const edges = result.wrists.filter(e => e.source === hand.id);
+      const fallback = result.fallback.filter(e => e.source === hand.id);
+      const candidateFaceIds = [...new Set([...edges.map(e => result.faceByPose.get(Math.floor(e.target / 2))!),
+        ...fallback.map(e => e.target)])];
+      if (!match && !candidateFaceIds.length) continue;
+      const best = [...edges].sort((a, b) => a.cost - b.cost)[0];
+      const value = match?.margin ?? (best ? entryMargin(best, result.wrists) : null);
+      const candidate = { handId: hand.id, faceId: match?.faceId ?? candidateFaceIds[0] ?? null,
+        candidateFaceIds, marginPercent: value != null && Number.isFinite(value) ? value : null,
+        marginUnbounded: value === Infinity };
+      this.candidates.set(hand.id, candidate);
+      this.lastCandidateHands.add(hand.id);
+      if (!this.attempts.has(hand.id)) {
+        this.attempts.add(hand.id);
+        this.onTransition?.({ type: "entry_started", at: now, ...candidate, lostFrames: 0 });
+      }
+      if (!match) { this.disputed.add(hand.id); continue; }
+      const previous = this.pairs.get(hand.id);
+      const continuous = previous?.faceId === match.faceId && now - previous.seen <= this.cfg.maxAgeMs;
+      next.set(hand.id, { handId: hand.id, faceId: match.faceId, seen: now,
+        count: continuous ? previous.count + 1 : 1, since: continuous ? previous.since : now });
+      this.scaleByPair.set(`${hand.id}:${match.faceId}`, match);
+      if (this.released?.handId === hand.id) this.released = null;
+    }
+    for (const id of this.attempts) if (!this.lastCandidateHands.has(id)) this.attempts.delete(id);
+    // A short missing observation pauses entry; it does not erase established evidence.
+    for (const [id, pair] of this.pairs) if (!next.has(id) && !this.disputed.has(id) &&
+      eligible.has(pair.faceId) && now - pair.seen <= this.cfg.maxAgeMs) next.set(id, pair);
+    this.pairs = next;
+    this.chains = result.chains;
+    this.onObservation?.({ at: now, poses, wrists: result.wrists, heads: result.heads,
+      acceptedWrists: result.acceptedWrists, acceptedHeads: result.acceptedHeads,
+      stablePairs: [...next.values()].filter(p => p.count >= this.cfg.observations && now - p.since >= this.cfg.stableMs),
+      commitState: this.commitState, committedPair: this.committed ?
+        { handId: this.committed.handId, faceId: this.committed.faceId, lostFrames: this.committed.lostFrames } : null });
+  }
+
   target(controller: ControllerState, hands: TrackedHand[], faces: TrackedFace[],
     now: number, available: boolean): ControllerTarget {
     if (!available) {
@@ -532,6 +656,7 @@ export class OwnershipResolver {
       return { status: "pending", commitState: "unmatched", handId: null, faceId: null, observedAt: null };
     }
 
+    this.updateFaces(faces, now);
     const handId = controller.handId;
     if (this.lockedHand !== handId) {
       this.beginAcquisition();
@@ -546,7 +671,8 @@ export class OwnershipResolver {
     // 2. ENTRY PHASE: strict margin + consecutive observation gate before committing.
     const pair = this.pairs.get(handId);
     const fresh = Boolean(pair && now - pair.seen <= this.cfg.maxAgeMs &&
-      hands.some(h => h.id === handId) && faces.some(f => f.id === pair.faceId && !f.stale));
+      hands.some(h => h.id === handId) && this.zoneFaces.get(pair!.faceId)?.eligible &&
+      faces.some(f => f.id === pair.faceId && !f.stale));
 
     if (this.stability) {
       const hand = hands.find(h => h.id === handId);
@@ -579,7 +705,11 @@ export class OwnershipResolver {
         return { ...pending, commitState: "pending" };
       }
 
-      // Count only pose observations made while this controller's palm is open.
+      if (this.softLockedFace !== pair.faceId) {
+        this.softLockContenders = new Set([...this.zoneFaces.values()].filter(f => f.eligible).map(f => f.faceId));
+        this.softLockedFace = pair.faceId;
+      }
+      // Count only observations made while this controller's palm is open.
       if (pair.seen === now) {
         const prior = this.palmEvidence;
         const same = prior?.faceId === pair.faceId && pair.seen - prior.seen <= this.cfg.maxAgeMs;
@@ -677,9 +807,24 @@ export class OwnershipResolver {
     const hand = hands.find(h => h.id === c.handId);
     const face = faces.find(f => f.id === c.faceId);
 
-    if (hand && this.cfg.activeZone && finitePoint(hand.landmarks[HAND.WRIST]) &&
-        !inActiveZone(hand.landmarks[HAND.WRIST], this.cfg.activeZone)) {
+    const zone = handZone(this.cfg);
+    if ((face && !face.stale && !this.zoneFaces.get(face.id)?.eligible) ||
+        (hand && zone && finitePoint(hand.landmarks[HAND.WRIST]) && !inside(hand.landmarks[HAND.WRIST], zone))) {
       this.releaseCommitted(now, "active_zone");
+      return { status: "pending", commitState: "released", handId: c.handId, faceId: null, observedAt: null };
+    }
+
+    const newcomer = face?.stickerIds?.length && this.stickerDwellFace !== c.faceId && [...this.pairs.values()].some(pair => {
+      const candidate = faces.find(f => f.id === pair.faceId);
+      const zoneState = this.zoneFaces.get(pair.faceId);
+      const candidateHand = hands.find(h => h.id === pair.handId);
+      return pair.faceId !== c.faceId && candidate && !candidate.stale && !candidate.stickerIds?.length &&
+        zoneState?.eligible && zoneState.coverage >= this.cfg.zoneEnterCoverage &&
+        pair.count >= this.cfg.observations && now - pair.since >= this.cfg.stableMs && now - pair.seen <= this.cfg.maxAgeMs &&
+        candidateHand?.gesture === "Open_Palm" && candidateHand.gestureScore >= this.cfg.minConfidence;
+    });
+    if (newcomer) {
+      this.releaseCommitted(now, "handoff");
       return { status: "pending", commitState: "released", handId: c.handId, faceId: null, observedAt: null };
     }
 
@@ -758,6 +903,7 @@ export class OwnershipResolver {
     this.attempts.delete(handId);
     this.released = { handId, faceId, at: now, reason };
     this.committed = null;
+    this.softLockedFace = null;
     this.lockedFace = null;
     this.palmEvidence = null;
     this.pairs.delete(handId);
@@ -778,7 +924,7 @@ export class LegacyOwnershipResolver extends OwnershipResolver {
 
   constructor(cfg: Partial<OwnershipConfig> = DEFAULT_OWNERSHIP,
     onObservation?: (sample: OwnershipObservation | null) => void, stability = false) {
-    super({ ...cfg, entryMargin: 0 }, onObservation, stability);
+    super({ ...cfg, wristRadius: 0.35, entryMargin: 0 }, onObservation, stability);
   }
 
   override beginAcquisition() {
@@ -798,6 +944,7 @@ export class LegacyOwnershipResolver extends OwnershipResolver {
       this.beginAcquisition();
       return { status: "pending", handId: null, faceId: null, observedAt: null };
     }
+    this.updateFaces(faces, now);
     const handId = controller.handId;
     if (this.lockedHand !== handId) { this.beginAcquisition(); this.lockedHand = handId; }
     const pair = this.pairs.get(handId);

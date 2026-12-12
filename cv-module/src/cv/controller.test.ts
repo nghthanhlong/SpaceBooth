@@ -38,7 +38,7 @@ describe("ControllerLock", () => {
   describe("committed ownership integration", () => {
     const size = { width: 1280, height: 720 };
     function person(id: number, x: number) {
-      const point = (px: number, y: number) => ({ x: px, y, z: 0, visibility: 1 });
+      const point = (px: number, y: number) => ({ x: px, y, z: 0, visibility: 1, presence: 1 });
       const hand = mockHand(id, "Open_Palm", 1, x, 0.4);
       const landmarks = Array.from({ length: 478 }, () => point(x, 0.25));
       landmarks[FACE.LEFT_EYE_OUTER] = point(x + 0.04, 0.22);
@@ -85,6 +85,15 @@ describe("ControllerLock", () => {
       expect(lock.update([a.hand, b.hand], 100).controller?.id).toBe(2);
       lock.release();
       expect(lock.update([a.hand, b.hand], 200).controller?.id).toBe(1);
+    });
+
+
+    it.each(["continuity", "active_zone", "handoff"] as const)("releases the controller on its own %s release", reason => {
+      lock.acquireLock({ requiredHoldMs: 0 });
+      lock.update([mockHand(1)], 0);
+      const events = lock.syncOwnership({ status: "pending", commitState: "released", handId: 1, faceId: null, observedAt: null }, reason);
+      expect(events).toContainEqual({ type: "release", payload: { handId: 1, reason: "lost" } });
+      expect(lock.publicState).toEqual({ kind: "idle" });
     });
 
     it("ignores a foreign release and requires explicit ownership state", () => {

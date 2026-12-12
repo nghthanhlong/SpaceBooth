@@ -5,7 +5,7 @@ import { FACE } from "./landmarks";
 import type { ControllerState, TrackedFace, TrackedHand } from "./types";
 
 const size = { width: 1280, height: 720 };
-const point = (x: number, y: number, visibility = 1): NormalizedLandmark => ({ x, y, z: 0, visibility });
+const point = (x: number, y: number, visibility = 1): NormalizedLandmark => ({ x, y, z: 0, visibility, presence: 1 });
 function person(id: number, x: number, wristX = x) {
   const landmarks = Array.from({ length: 478 }, () => point(x, 0.25));
   landmarks[FACE.RIGHT_EYE_OUTER] = point(x - 0.04, 0.22);
@@ -14,6 +14,7 @@ function person(id: number, x: number, wristX = x) {
   const pose = Array.from({ length: 33 }, () => point(x, 0.25));
   pose[11] = point(x - 0.1, 0.5);
   pose[12] = point(x + 0.1, 0.5);
+  pose[13] = point((x - 0.1 + wristX) / 2, 0.45);
   pose[15] = point(wristX, 0.4);
   pose[16] = point(x + 0.1, 0.65);
   const hand: TrackedHand = { id, landmarks: Array.from({ length: 21 }, () => point(wristX, 0.4)),
@@ -149,13 +150,13 @@ describe("body ownership (commit-once-then-track)", () => {
     });
   });
 
-  it("requires fresh consecutive entry observations after a missed pose", () => {
+  it("uses valid face fallback through a missed pose without restarting entry", () => {
     const a = person(1, 0.4), hands = [a.hand], faces = [a.face];
     const resolver = new OwnershipResolver(undefined, undefined, true);
     for (const t of [0, 100, 200, 300, 400]) {
       resolver.observe(hands, faces, t === 100 ? [] : [a.pose], size, t);
       const target = resolver.target(locked(1), hands, faces, t, true);
-      expect(target.faceId).toBe(t === 400 ? 1 : null);
+      expect(target.faceId).toBe(t >= 200 ? 1 : null);
     }
   });
 
@@ -241,21 +242,21 @@ describe("body ownership (commit-once-then-track)", () => {
     expect(resolver.target(locked(1), [a.hand], [newFace], 800, false).status).toBe("unavailable");
   });
 
-  it.each(["wrist", "face", "visibility", "noPose"])("rejects ambiguous or missing evidence: %s", mode => {
+  it.each(["wrist", "face", "visibility"])("rejects ambiguous or missing evidence: %s", mode => {
     const a = person(1, 0.3), resolver = new OwnershipResolver();
     const hands = mode === "wrist" ? [a.hand, { ...a.hand, id: 2 }] : [a.hand];
     const faces = mode === "face" ? [a.face, { ...a.face, id: 2 }] : [a.face];
     if (mode === "visibility") a.pose[11].visibility = 0.2;
-    for (const now of [0, 100, 200]) resolver.observe(hands, faces, mode === "noPose" ? [] : [a.pose], size, now);
+    for (const now of [0, 100, 200]) resolver.observe(hands, faces, [a.pose], size, now);
     expect(resolver.target(locked(1), hands, faces, 200, true).status).not.toBe("confirmed");
   });
 
-  it("starts over after an interrupted observation or new hand ID", () => {
+  it("retains short entry gaps but requires fresh evidence for a new hand ID", () => {
     const a = person(1, 0.3), resolver = new OwnershipResolver();
     for (const now of [0, 100, 200]) resolver.observe([a.hand], [a.face], [a.pose], size, now);
     resolver.observe([], [a.face], [], size, 300);
     resolver.observe([a.hand], [a.face], [a.pose], size, 400);
-    expect(resolver.target(locked(1), [a.hand], [a.face], 400, true).status).toBe("pending");
+    expect(resolver.target(locked(1), [a.hand], [a.face], 400, true).status).toBe("confirmed");
     const newHand = { ...a.hand, id: 2 };
     resolver.observe([newHand], [a.face], [a.pose], size, 500);
     expect(resolver.target(locked(2), [newHand], [a.face], 500, true).status).toBe("pending");
@@ -324,7 +325,7 @@ describe("body ownership (commit-once-then-track)", () => {
     expect(resolver.enrolledFaceId).toBeNull();
   });
 
-  it("does not use the old enrollment grace buffer in commit mode", () => {
+  it("uses fresh fallback evidence to finish entry without a pose-gap reset", () => {
     const a = person(1, 0.4), hands = [a.hand], faces = [a.face];
     const resolver = new OwnershipResolver(undefined, undefined, true);
     resolver.observe(hands, faces, [a.pose], size, 0);
@@ -336,8 +337,7 @@ describe("body ownership (commit-once-then-track)", () => {
     for (const now of [240, 340, 440]) {
       resolver.observe(hands, faces, [a.pose], size, now);
       expect(resolver.target(locked(1), hands, faces, now, true))
-        .toMatchObject(now === 440 ? { status: "confirmed", commitState: "committed", faceId: 1 } :
-          { status: "pending", commitState: "pending", faceId: null });
+        .toMatchObject({ status: "confirmed", commitState: "committed", faceId: 1 });
     }
   });
 
@@ -351,7 +351,7 @@ describe("body ownership (commit-once-then-track)", () => {
     for (const t of [0, 100, 200]) {
       resolver.observe([hand], [a.face, b.face], [a.pose, b.pose], size, t);
       expect(resolver.target(locked(10), [hand], [a.face, b.face], t, true)).toMatchObject({
-        status: "pending", commitState: "pending", faceId: null,
+        status: "ambiguous", commitState: "pending", faceId: null,
       });
     }
     expect(resolver.commitState).toBe("pending");
@@ -374,7 +374,7 @@ describe("body ownership (commit-once-then-track)", () => {
     });
   });
 
-  it("releases immediately when committed hand exits configured activeZone", () => {
+  it("releases immediately when committed hand exits the expanded hand zone", () => {
     const a = person(1, 0.50);
     const resolver = new OwnershipResolver({
       ...DEFAULT_OWNERSHIP,
@@ -386,8 +386,8 @@ describe("body ownership (commit-once-then-track)", () => {
     }
     expect(resolver.commitState).toBe("committed");
 
-    // Hand steps outside activeZone (x=0.20 < 0.30) -> immediate release
-    const outsideHand: TrackedHand = { ...a.hand, landmarks: Array.from({ length: 21 }, () => point(0.20, 0.4)) };
+    // Expanded hand zone starts at 0.20; x=0.19 releases immediately.
+    const outsideHand: TrackedHand = { ...a.hand, landmarks: Array.from({ length: 21 }, () => point(0.19, 0.4)) };
     expect(resolver.target(locked(1), [outsideHand], [a.face], 250, true)).toMatchObject({
       status: "pending", commitState: "released", faceId: null,
     });
@@ -474,7 +474,7 @@ describe("ownership A/B scenarios and diagnostics", () => {
     }
   });
 
-  it("keeps rematching and the previous pose-gap buffer only in legacy mode", () => {
+  it("keeps legacy rematching while commit mode uses fallback then locks", () => {
     const a = person(1, 0.4);
     const legacy = new LegacyOwnershipResolver(undefined, undefined, true);
     const committed = new OwnershipResolver(undefined, undefined, true);
@@ -486,7 +486,7 @@ describe("ownership A/B scenarios and diagnostics", () => {
     }
     expect(legacy.target(locked(1), [a.hand], [a.face], 300, true)).toMatchObject({ status: "confirmed", faceId: 1 });
     expect(legacy.commitState).not.toBe("committed");
-    expect(committed.target(locked(1), [a.hand], [a.face], 300, true)).toMatchObject({ commitState: "pending" });
+    expect(committed.target(locked(1), [a.hand], [a.face], 300, true)).toMatchObject({ commitState: "committed" });
     legacy.observe([a.hand], [a.face], [], size, 400);
     expect(legacy.target(locked(1), [a.hand], [a.face], 400, true)).toMatchObject({ status: "pending", faceId: 1 });
   });

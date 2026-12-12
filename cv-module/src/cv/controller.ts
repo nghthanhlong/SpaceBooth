@@ -100,6 +100,7 @@ export class ControllerLock {
     hands: TrackedHand[],
     now: number,
     options?: AcquireControllerOptions,
+    acquisitionHands: TrackedHand[] = hands,
   ): { controller: TrackedHand | null; events: CvEvent[] } {
     const events: CvEvent[] = [];
     const byId = (id: number) => hands.find((h) => h.id === id) ?? null;
@@ -122,7 +123,7 @@ export class ControllerLock {
 
     switch (this.state.kind) {
       case "idle": {
-        const candidate = hands.find((h) => this.is(h, "Open_Palm") && this.inZone(h));
+        const candidate = acquisitionHands.find((h) => this.is(h, "Open_Palm") && this.inZone(h));
         if (candidate) {
           if (effectiveHoldMs <= 0) {
             events.push({ type: "activate", payload: { handId: candidate.id } });
@@ -135,7 +136,7 @@ export class ControllerLock {
       }
       case "arming": {
         const hand = byId(this.state.handId);
-        const eligible = hand && this.is(hand, "Open_Palm") && this.inZone(hand);
+        const eligible = hand && acquisitionHands.some(h => h.id === hand.id) && this.is(hand, "Open_Palm") && this.inZone(hand);
         if (eligible) this.state.lastOk = now;
 
         if (now - this.state.lastOk > this.cfg.armingGraceMs) {
@@ -188,7 +189,7 @@ export class ControllerLock {
   }
 
   /** Syncs downstream controller state with ownership transitions (e.g. active-zone release). */
-  syncOwnership(target: ControllerTarget, releaseReason: "continuity" | "active_zone" | null = null): CvEvent[] {
+  syncOwnership(target: ControllerTarget, releaseReason: "continuity" | "active_zone" | "handoff" | null = null): CvEvent[] {
     if (this.state.kind === "idle") {
       this.lastOwnershipState = "unmatched";
       return [];
@@ -198,7 +199,7 @@ export class ControllerLock {
       return [];
     }
     this.lastOwnershipState = target.commitState ?? "unmatched";
-    if (target.commitState === "released" && releaseReason === "active_zone" && this.state.kind === "locked") {
+    if (target.commitState === "released" && releaseReason !== null) {
       const events: CvEvent[] = [
         { type: "release", payload: { handId: this.state.handId, reason: "lost" } },
       ];

@@ -120,4 +120,25 @@ describe("commit tracking overlay", () => {
     debug.frame(data, 116);
     expect(debug.links.find(link => link.faceId === 2)).toMatchObject({ status: "committed", lostFrames: 4 });
   });
+  it("draws anatomical links, wrist confidence and independent face-zone states", () => {
+    const data = scene(), debug = new VisionDiagnostics(config), drawing = canvas();
+    data.ownershipDebug.faces = [
+      { faceId: 1, eligible: true, status: "IN_ZONE", coverage: 1 },
+      { faceId: 2, eligible: false, status: "OUT_ZONE", coverage: 0.2, stickerLocked: true },
+      { faceId: 3, eligible: true, status: "COOLDOWN", coverage: 0.8 },
+    ];
+    data.ownershipDebug.chains = [{ handId: 1, faceId: 1, source: "pose",
+      nose: { x: 0.2, y: 0.35 }, shoulder: { x: 0.25, y: 0.45 },
+      elbow: { x: 0.35, y: 0.5 }, wrist: { x: 0.48, y: 0.5 }, wristVisibility: 0.9, wristPresence: 0.95 }];
+    drawing.ctx.moveTo = vi.fn(); drawing.ctx.lineTo = vi.fn();
+    debug.frame(data, 100);
+    drawDiagnostics(drawing.surface, debug, data, null, 100);
+    expect(drawing.ctx.lineTo).toHaveBeenCalledTimes(5);
+    const labels = drawing.ctx.fillText.mock.calls.map(([text]) => text);
+    expect(labels).toContain("wrist v=0.90 p=0.95");
+    expect(labels).toContain("IN_ZONE (eligible) 100%");
+    expect(labels).toContain("OUT_ZONE (sticker_locked) 20%");
+    expect(labels).toContain("COOLDOWN (cooldown) 80%");
+  });
+
 });

@@ -90,6 +90,9 @@ export interface TrackedFace {
   stale: boolean;
   /** Timestamp of the actual face detection, not the UI repaint. */
   lastSeen?: number;
+  /** Global sticker state keyed by this track, independent of gesture eligibility. */
+  stickerIds?: string[];
+  stickerCommittedAt?: number;
 }
 
 export type ControllerState =
@@ -111,11 +114,34 @@ export interface OwnershipTrackDebug {
   lostFrames: number;
   anchors?: { wrist: Point; face: Point };
   releasedAt?: number;
-  reason?: "continuity" | "active_zone";
+  reason?: "continuity" | "active_zone" | "handoff";
+}
+
+export interface OwnershipChainDebug {
+  handId: number;
+  faceId: number;
+  source: "pose" | "fallback";
+  nose?: Point;
+  shoulder?: Point;
+  elbow?: Point;
+  wrist?: Point;
+  wristVisibility?: number;
+  wristPresence?: number;
+}
+
+export interface OwnershipFaceDebug {
+  faceId: number;
+  eligible: boolean;
+  coverage: number;
+  status: "IN_ZONE" | "OUT_ZONE" | "COOLDOWN";
+  stickerLocked: boolean;
 }
 
 export interface OwnershipDebug {
   mode: OwnershipMode;
+  faces?: OwnershipFaceDebug[];
+  chains?: OwnershipChainDebug[];
+  handZone?: { xMin: number; xMax: number; yMin: number; yMax: number } | null;
   tracks: OwnershipTrackDebug[];
   releases: OwnershipTrackDebug[];
   activeZone: { xMin: number; xMax: number; yMin: number; yMax: number } | null;
@@ -129,7 +155,7 @@ export interface OwnershipTransition {
   marginPercent: number | null;
   marginUnbounded: boolean;
   lostFrames: number;
-  reason?: "continuity" | "active_zone";
+  reason?: "continuity" | "active_zone" | "handoff";
 }
 
 export interface ControllerTarget {
@@ -154,6 +180,7 @@ export interface FrameStats {
 export type RelativeDistance = "NEAR" | "OPTIMAL" | "EDGE";
 
 export interface FrameInfo {
+  detectionLimits?: { hands: number; faces: number; poses: number };
   /** Diagnostic only. Placement still requires a fresh confirmed controllerTarget. */
   enrolledStickerFaceId?: number | null;
   ownershipState?: OwnershipCommitState;
