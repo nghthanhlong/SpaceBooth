@@ -2,6 +2,7 @@ export { INPUT_QUALITY } from "../core/vision/inputQualityConfig.js";
 export { QualityMetrics, OwnershipMetrics } from "../services/analytics/metricsLogger.js";
 // Public API of the CV module. The React app should only import from here.
 export { CvEngine, DEFAULT_ENGINE, type CvSource, type EngineConfig } from "./engine";
+export { CURSOR } from "./virtualCursor";
 export { MockCv } from "./mock";
 export { EventLogger } from "./logger";
 export {

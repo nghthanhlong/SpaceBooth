@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FACE } from "./landmarks";
+import { FACE, HAND } from "./landmarks";
 import type { FrameInfo } from "./types";
 import { CvEngine, DEFAULT_ENGINE } from "./engine";
 
@@ -145,6 +145,23 @@ describe("ownership pipeline", () => {
       expect(models.pose).toHaveBeenCalledTimes(commit ? 3 : 4);
       e.stop();
     });
+
+  it("centers the first pointing frame on the enrolled shoulders without extra pose passes", async () => {
+    const { engine: e, frames, tick } = engine();
+    await e.start();
+    tick(1); tick(101); tick(201);
+    const hand = Array.from({ length: 21 }, () => p(0.3, 0.4));
+    // Mirrored shoulder midpoint x = 0.7, left wrist, 256 px across shoulders.
+    hand[HAND.INDEX_TIP] = p(0.36, 0.25 + 25.6 / 720);
+    models.gesture.mockReturnValue({ landmarks: [hand], handedness: [],
+      gestures: [[{ categoryName: "Pointing_Up", score: 1 }]] });
+    tick(251); tick(301);
+    expect(frames.at(-1)?.pointing).toBe(true);
+    expect(frames.at(-1)?.cursor?.x).toBeCloseTo(0.5);
+    expect(frames.at(-1)?.cursor?.y).toBeCloseTo(0.5);
+    expect(models.pose).toHaveBeenCalledTimes(3);
+    e.stop();
+  });
 
   it("maps crops back to the same selfie coordinates and forces a face pass on frame six", async () => {
     let region = [0, 0, 1280, 720];

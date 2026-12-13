@@ -23,6 +23,23 @@ import "../../styles/capture.css";
 const COUNTDOWN_MS = 5_000;
 const MAX_PHOTOS = 5;
 
+function MetricsHud({ logger }) {
+  const [seconds, setSeconds] = useState(0);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds(Math.floor(logger.elapsedMs / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [logger]);
+  const minutes = String(Math.floor(seconds / 60)).padStart(2, "0");
+  return (
+    <aside className="metrics-hud" aria-label="CV metrics">
+      <span>● REC LOG [{minutes}:{String(seconds % 60).padStart(2, "0")}]</span>
+      <button type="button" onClick={() => setMissing(!logger.saveLast())}>Save Last Log</button>
+      {missing && <span role="status">Chưa có bản lưu</span>}
+    </aside>
+  );
+}
+
 function drawArming(ctx, size, data, captureProgress) {
   ctx.save();
 
@@ -88,6 +105,7 @@ export default function CameraStage({
 
   const rootRef = useRef(null);
   const cameraRef = useRef(null);
+  const metricsLogger = bridge.metricsLogger;
   const [visionDebugOn, setVisionDebugOn] = useState(visionDebugEnabled);
   const debugCanvas = useRef(null);
   const diagnostics = useRef(null);
@@ -150,20 +168,28 @@ export default function CameraStage({
     setPhotos(next);
   }, []);
 
-  // D toggles the canvas. Shift+D opens the detailed sticker diagnostics.
+  // D controls CV diagnostics and recording. Shift+D is the independent sticker HUD.
   useEffect(() => {
+    if (visionDebugEnabled()) metricsLogger.start(dataRef.current);
     function onKeyDown(e) {
-      if (e.key === "d" || e.key === "D") {
-        if (e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") {
-          if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-          if (e.shiftKey) setDebugMode(prev => !prev);
-          else setVisionDebugOn(prev => !prev);
-        }
+      if (e.repeat) return;
+      if (e.key !== "d" && e.key !== "D") return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.target.isContentEditable ||
+          e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+      if (e.shiftKey) {
+        setDebugMode(prev => !prev);
+        return;
       }
+      if (metricsLogger.active) metricsLogger.stop();
+      else metricsLogger.start(dataRef.current);
+      setVisionDebugOn(metricsLogger.active);
     }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      metricsLogger.stop(false);
+    };
+  }, [metricsLogger]);
 
   useEffect(() => {
     bridge?.reportStatus(status, cvStatus);
@@ -516,7 +542,7 @@ export default function CameraStage({
         metrics?.frame(data, frameAtRef.current);
         ownershipMetrics?.frame(data, frameAtRef.current);
         diagnostics.current?.frame(data, frameAtRef.current);
-        bridge?.reportFrame(data);
+        bridge?.reportFrame(data, diagnostics.current);
       }),
 
       engine.on("release", () => {
@@ -892,6 +918,8 @@ export default function CameraStage({
             {trackingNotice}
           </div>
         )}
+
+        {visionDebugOn && <MetricsHud logger={metricsLogger} />}
 
         {/* Debug HUD Overlay */}
         {debugMode && (

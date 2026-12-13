@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CameraStage from "../components/camera/CameraStage";
 import StickerPicker, { PlacedStickerList } from "../components/stickers/StickerPicker";
 import { CvUiContext } from "../components/camera/CvUiContext";
+import { MetricsLogger } from "../core/debug/MetricsLogger";
 import useStickers from "../hooks/useStickers";
+import { INTERACTION, samplePointer, waitingForPointing } from "../hooks/boothInteraction";
 import { OWNERSHIP_STABILITY } from "spacebooth-cv";
 import { legacyOwnershipStability as stableOwnership, commitTracking, ownershipMetrics } from "../config/camera";
 import { resumeStickerDwell, stickerHold, legacyStickerHold, syncStickerDwell, cursorHold, confirmedStickerFace, faceAtPoint, faceBounds } from "../hooks/stickerTarget";
@@ -20,7 +22,8 @@ const PANELS = [
   { id: "placed", label: "Đã dán" },
 ];
 
-const DWELL_DURATION_MS = 500;
+const UI_DWELL_MS = 500;
+const UI_COOLDOWN_MS = 900;
 const MAX_STABLE_SPEED = 1.4; // px/ms threshold to prevent dwelling during fast hand swipes
 
 function stickerResultMessage(result, kind) {
@@ -31,6 +34,7 @@ function stickerResultMessage(result, kind) {
 }
 
 export default function BoothPage() {
+  const [metricsLogger] = useState(() => new MetricsLogger());
   const [page, setPage] = useState(0);
   const [phase, setPhase] = useState("live");
   const captureWide = phase === "countdown" || phase === "capturing";
@@ -71,7 +75,8 @@ export default function BoothPage() {
   const mouseFaceRef = useRef(null);
 
   // Real-time tracking refs for Dwell
-  const debugDwell = useRef({ state: "reset", ms: 0, duration: DWELL_DURATION_MS });
+  const debugDwell = useRef({ state: "reset", ms: 0, duration: INTERACTION.dwellMs });
+  const stickerPointerRef = useRef(null);
   const dwellTargetRef = useRef(null);
   const getStickerDwellFace = useCallback(() => dwellTargetRef.current?.kind ? dwellTargetRef.current.faceId : null, []);
   const dwellCooldownUntilRef = useRef(0);
@@ -182,7 +187,7 @@ export default function BoothPage() {
   }, []);
 
   const reportFrame = useCallback(
-    (data) => {
+    (data, diagnostics) => {
       if (data.controller.kind === "locked" && latestFrameRef.current?.controller.kind !== "locked") {
         setStickerMessage("");
       }
@@ -191,7 +196,26 @@ export default function BoothPage() {
       const now = performance.now();
       lastFrameAtRef.current = now;
       const dwell = dwellTargetRef.current;
-      if (commitTracking && dwell?.kind && !syncStickerDwell(dwell, data, now)) resetDwell();
+      const waiting = waitingForPointing(dwell, data, now);
+      if (commitTracking && dwell?.kind && !waiting && !syncStickerDwell(dwell, data, now)) resetDwell();
+
+      // Sample pointing once per camera frame, even if several arrive between paints.
+      // Preserve the last real sample while the existing tracking grace pauses a dwell.
+      const held = dwellTargetRef.current?.kind && (commitTracking
+        ? dwell.pausedAt != null
+        : stableOwnership && (!data.cursor || data.controllerTarget?.status === "pending" || waiting));
+      if (!held) {
+        const point = data.controller.kind === "locked" && data.pointing && data.cursor
+          ? getPointerPosition(data.cursor) : null;
+        const sample = samplePointer(stickerPointerRef.current, {
+          point, button: point ? findButtonAt(point) : null,
+          handId: data.controller.handId, faceId: data.controllerTarget?.faceId,
+          at: now, cooldownUntil: dwellCooldownUntilRef.current,
+        });
+        stickerPointerRef.current = sample;
+        if (dwellTargetRef.current?.kind && (!sample?.ready || sample.button !== dwell.button)) resetDwell();
+      }
+      metricsLogger.onFrame(data, held ? null : stickerPointerRef.current, diagnostics, now);
 
       let message = "Giữ bàn tay mở để nhận quyền điều khiển.";
 
@@ -223,7 +247,7 @@ export default function BoothPage() {
         setControlMessage(message);
       }
     },
-    [resetDwell],
+    [findButtonAt, getPointerPosition, metricsLogger, resetDwell],
   );
 
   const resetCv = useCallback(() => {
@@ -237,6 +261,7 @@ export default function BoothPage() {
     resetDwell();
 
     displayCursorRef.current = null;
+    stickerPointerRef.current = null;
     if (cursorRef.current) cursorRef.current.hidden = true;
     hoveredButtonRef.current?.classList.remove("cv-hover");
     hoveredButtonRef.current = null;
@@ -300,6 +325,7 @@ export default function BoothPage() {
       }
       const result = autoSnapSticker(kind, faces, faceId, stage);
       if (result.success) {
+        metricsLogger.logEvent("STICKER_SELECTED", { stickerId: kind, cursorSpeed: null });
         setStickerMessage(stickerResultMessage(result, kind));
         setSelectedSnapKind(kind);
         window.clearTimeout(snapFeedbackTimerRef.current);
@@ -312,7 +338,7 @@ export default function BoothPage() {
         );
       }
     },
-    [autoSnapSticker, getStage],
+    [autoSnapSticker, getStage, metricsLogger],
   );
 
   useEffect(() => {
@@ -321,10 +347,7 @@ export default function BoothPage() {
     };
   }, []);
 
-  /**
-   * Main interaction loop:
-   * Pointing Detection -> Stable Velocity Check -> 500ms Dwell Progress -> Smart Snap-to-Face.
-   */
+  // Paint the ring between camera frames. Only a fresh sample can confirm a sticker.
   useEffect(() => {
     let animationId;
 
@@ -350,7 +373,12 @@ export default function BoothPage() {
           displayPoint = previous.point;
         } else displayCursorRef.current = null;
       }
+      const sample = stickerPointerRef.current;
       if (cursorRef.current) {
+        // A brief CV gap can leave the displayed cursor visible throughout.
+        if (point && cursorRef.current.hidden) {
+          metricsLogger.onCursorSpawn(data.cursor, sample?.at === lastFrameAtRef.current && sample.blockedUntilExit);
+        }
         cursorRef.current.hidden = !displayPoint;
         if (displayPoint) {
           cursorRef.current.style.left = `${displayPoint.x}px`;
@@ -360,7 +388,8 @@ export default function BoothPage() {
       }
 
       // Hit test target button using held cursor position when stableOwnership bridges a brief drop
-      const button = (stableOwnership ? displayPoint : point) ? findButtonAt(stableOwnership ? displayPoint : point) : null;
+      const button = isPointing && point && sample?.at === lastFrameAtRef.current
+        ? sample.button : findButtonAt(displayPoint);
 
       // Update button hover highlight
       if (button !== hoveredButtonRef.current) {
@@ -392,20 +421,25 @@ export default function BoothPage() {
 
       // Dwell interaction processing
       const inCooldown = now < dwellCooldownUntilRef.current;
+      const sticker = button?.dataset.stickerKind;
+      const duration = (sticker || dwellTargetRef.current?.kind) ? INTERACTION.dwellMs : UI_DWELL_MS;
+      debugDwell.current.duration = duration;
       const canDwell =
         isLocked &&
         Boolean(point) &&
         button &&
         !inCooldown &&
-        (!button.dataset.stickerKind || confirmedStickerFace(data, now) !== null) &&
-        (isPointing || speed < 0.6); // Pointing gesture or steady hover
+        (sticker
+          ? isPointing && sample?.ready && sample.button === button && confirmedStickerFace(data, now) !== null
+          : isPointing || speed < 0.6);
 
       debugDwell.current.state = inCooldown ? "paused" : "reset";
       debugDwell.current.ms = 0;
-      if (commitTracking && isLocked && !inCooldown && stickerHold(dwellTargetRef.current, data, now)) {
+      if (isLocked && !inCooldown && (waitingForPointing(dwellTargetRef.current, data, now) ||
+          (commitTracking && stickerHold(dwellTargetRef.current, data, now)))) {
         const dwell = dwellTargetRef.current;
         debugDwell.current.state = "paused";
-        debugDwell.current.ms = Math.min(DWELL_DURATION_MS, Math.max(0, Math.round(dwell.pausedAt - dwell.startTime)));
+        debugDwell.current.ms = Math.min(duration, Math.max(0, Math.round(dwell.pausedAt - dwell.startTime)));
       } else if (canDwell) {
         const targetFaceId = confirmedStickerFace(data, now);
         const handId = data.controller.handId;
@@ -422,7 +456,7 @@ export default function BoothPage() {
           dwellTargetRef.current = {
             button,
             kind: button.dataset.stickerKind || null,
-            startTime: now,
+            startTime: sticker ? sample.since + INTERACTION.settleDelay : now,
             lastActiveAt: now,
             onTransition: ownershipMetrics?.event,
             handId,
@@ -438,29 +472,29 @@ export default function BoothPage() {
         if (dwell) {
           resumeStickerDwell(dwell, now);
           // If moving too quickly, pause/reset dwell progress
-          if (speed > MAX_STABLE_SPEED) {
+          const swiping = !dwell.kind && speed > MAX_STABLE_SPEED;
+          if (swiping) {
             dwell.startTime = now;
           }
 
           dwell.lastActiveAt = now;
           const elapsed = now - dwell.startTime;
-          const progress = Math.min(1, elapsed / DWELL_DURATION_MS);
+          const progress = Math.min(1, elapsed / duration);
 
-          debugDwell.current.state = speed > MAX_STABLE_SPEED ? "reset" : "counting";
-          debugDwell.current.ms = Math.round(progress * DWELL_DURATION_MS);
+          debugDwell.current.state = swiping ? "reset" : "counting";
+          debugDwell.current.ms = Math.round(progress * duration);
 
           // Update progress ring directly on DOM for 60fps performance
           button.style.setProperty("--dwell-progress", progress.toFixed(3));
           button.classList.toggle("is-dwelling", progress > 0.05);
           cursorRef.current?.classList.toggle("is-dwelling", progress > 0.05);
 
-          // Dwell completed: 500ms held!
-          if (progress >= 1) {
+          if (progress >= 1 && (!dwell.kind || sample.at - dwell.startTime >= duration)) {
             button.style.setProperty("--dwell-progress", "0");
             button.classList.remove("is-dwelling");
             cursorRef.current?.classList.remove("is-dwelling");
 
-            dwellCooldownUntilRef.current = now + 900;
+            dwellCooldownUntilRef.current = now + (dwell.kind ? INTERACTION.postSelectCooldown : UI_COOLDOWN_MS);
             dwellTargetRef.current = null;
             setActiveDwellKind(null);
 
@@ -477,6 +511,7 @@ export default function BoothPage() {
               const result = autoSnapSticker(dwell.kind, faces, faceId, stage);
 
               if (result.success) {
+                metricsLogger.logEvent("STICKER_SELECTED", { stickerId: dwell.kind, cursorSpeed: sample.speed });
                 ownershipMetrics?.event({ type: "sticker_applied", at: now, handId: dwell.handId, faceId, sticker: dwell.kind });
                 debugDwell.current.lastSnap = { handId: dwell.handId, faceId };
                 setStickerMessage(stickerResultMessage(result, dwell.kind));
@@ -504,7 +539,7 @@ export default function BoothPage() {
             legacyStickerHold(dwellTargetRef.current, button, data, now, OWNERSHIP_STABILITY.holdMs))) {
         const dwell = dwellTargetRef.current;
         debugDwell.current.state = "paused";
-        debugDwell.current.ms = Math.min(DWELL_DURATION_MS, Math.round(dwell.pausedAt - dwell.startTime));
+        debugDwell.current.ms = Math.min(duration, Math.round(dwell.pausedAt - dwell.startTime));
       } else {
         // Not dwelling on any button
         if (dwellTargetRef.current) {
@@ -531,6 +566,7 @@ export default function BoothPage() {
     findButtonAt,
     getPointerPosition,
     getStage,
+    metricsLogger,
     resetDwell,
   ]);
 
@@ -578,6 +614,7 @@ export default function BoothPage() {
 
   const cvBridge = useMemo(
     () => ({
+      metricsLogger,
       debugDwell,
       reportFrame,
       reportStatus,
@@ -596,6 +633,7 @@ export default function BoothPage() {
       getDebugInfo,
     }),
     [
+      metricsLogger,
       reportFrame,
       reportStatus,
       resetCv,

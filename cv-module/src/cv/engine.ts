@@ -19,6 +19,7 @@ import { Emitter } from "./emitter";
 import { mapFromBox, midpoint, type Box } from "./geometry";
 import { FACE, HAND } from "./landmarks";
 import { OneEuroFilter2D } from "./oneEuro";
+import { AdaptiveCursorFilter, VirtualTrackpad } from "./virtualCursor";
 import { DEFAULT_PINCH, PinchDetector, type PinchConfig } from "./pinch";
 import { DEFAULT_POINT, PointDetector, type PointConfig } from "./point";
 import { IdTracker } from "./tracker";
@@ -115,6 +116,8 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
   private pinch: PinchDetector;
   private point: PointDetector;
   private cursorFilter: OneEuroFilter2D;
+  private trackpad = new VirtualTrackpad();
+  private pointingFilter = new AdaptiveCursorFilter();
 
   private roi?: ROIProcessor;
   private faceDistance = new TrackDistances(INPUT_QUALITY.face);
@@ -153,6 +156,7 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
       ? new OwnershipResolver(this.cfg.ownership, undefined, true)
       : new LegacyOwnershipResolver(this.cfg.ownership, undefined, this.cfg.stableOwnership);
     this.ownership.setTransitionListener(event => this.emit("ownershipTransition", event));
+    this.setObservationListener();
     this.pinch = new PinchDetector(this.cfg.pinch);
     this.point = new PointDetector(this.cfg.point);
     this.cursorFilter = new OneEuroFilter2D(this.cfg.cursorFilter.minCutoff, this.cfg.cursorFilter.beta);
@@ -212,7 +216,10 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
 
   setObservationListener(listener?: (sample: OwnershipObservation | null) => void) {
     this.debugPose = Boolean(listener);
-    this.ownership.setObservationListener(listener);
+    this.ownership.setObservationListener(sample => {
+      this.trackpad.observe(sample);
+      listener?.(sample);
+    });
   }
 
   /** Gives up control on purpose (e.g. after the photo is taken). */
@@ -391,10 +398,20 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
       const lm = controller.landmarks;
       const pt = this.point.update(lm, size, controller.gesture, controller.gestureScore);
 
-      // Aim from index tip when pointing; midpoint otherwise
-      const aimPoint = pt.pointing ? lm[HAND.INDEX_TIP] : midpoint(lm[HAND.THUMB_TIP], lm[HAND.INDEX_TIP]);
-      const raw = mapFromBox(aimPoint, this.cfg.interactionBox);
-      cursor = this.cursorFilter.filter(raw, now);
+      if (pt.pointing) {
+        // Start exactly at the fingertip so entry blocking tests the actual first hit.
+        if (pt.changed) this.pointingFilter.reset();
+        const faceId = this.ownership.enrolledFaceId;
+        const nose = this.faces.find(face => face.id === faceId && !face.stale)?.landmarks[FACE.NOSE_TIP];
+        const tip = lm[HAND.INDEX_TIP];
+        const raw = this.trackpad.map(tip, size, controller.id, faceId, nose)
+          ?? mapFromBox(tip, this.cfg.interactionBox);
+        cursor = this.pointingFilter.filter(raw, now);
+      } else {
+        if (pt.changed) this.cursorFilter.reset();
+        const aimPoint = midpoint(lm[HAND.THUMB_TIP], lm[HAND.INDEX_TIP]);
+        cursor = this.cursorFilter.filter(mapFromBox(aimPoint, this.cfg.interactionBox), now);
+      }
       this.lastCursor = cursor;
       this.emit("cursor", cursor);
 
