@@ -1,39 +1,104 @@
-/* Animate only buttons, never the image-placement surface or disabled controls. */
-@media (hover: hover) and (pointer: fine) {
-  :root button:not(:disabled):not(:is(.photo-sticker-editor__image,.recent-photo-button)) {
-    transition: transform 140ms ease, border-color 140ms ease;
-  }
-  :root button:not(:disabled):not(:is(.photo-sticker-editor__image,.recent-photo-button)):hover {
-    transform: scale(1.025);
-    box-shadow: 0 0 0 1px var(--booth-accent,#c4b5fd), 0 0 10px 1px color-mix(in srgb,var(--booth-accent,#c4b5fd) 45%,transparent);
-  }
-  :root button:not(:disabled):not(:is(.photo-sticker-editor__image,.recent-photo-button)):active {
-    transform: scale(.97);
-    box-shadow: none;
-  }
+button, a.secondary-button {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: var(--button-height);
+  min-width: 0;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: var(--label);
+  font-weight: 600;
+  text-decoration: none;
+  text-align: center;
+  background: var(--white);
+  color: var(--ink);
+  cursor: pointer;
+  border: 2px solid var(--border);
+  border-radius: var(--button-radius);
+  transition: background-color var(--duration), border-color var(--duration);
+}
+button.primary-button {
+  min-height: var(--primary-height);
+  min-width: clamp(180px, 12vw, 240px);
+  font-size: clamp(19px, 1.2vw, 22px);
+  font-weight: 700;
+  background: var(--butter);
+  border-color: var(--ink);
+}
+button.danger { color: var(--error); border-color: var(--error); }
+button[aria-pressed="true"], button[aria-expanded="true"] {
+  border-color: var(--success);
+  color: var(--success);
+  background: var(--mint);
+  font-weight: 700;
+}
+.tabs button[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: var(--ink);
+  background: var(--butter);
+  box-shadow: inset 0 -4px var(--ink);
+}
+:is(button, a.secondary-button):not(:disabled):is(:hover, .cv-hover) {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+:is(button, a.secondary-button):not(:disabled, [aria-pressed="true"], [aria-expanded="true"]):is(:hover, .cv-hover) {
+  background-color: var(--butter);
+}
+:is(button, a.secondary-button):not(:disabled):is(:active, .cv-pressed) {
+  background-color: var(--apricot);
+  color: var(--ink);
+}
+button:disabled {
+  cursor: not-allowed;
+  background: #f0ece5;
+  color: #6f655e;
+  border-color: #b5aba2;
+  box-shadow: none;
+}
+button:disabled img { opacity: .55; }
+:is(button, a, .panel-scroll):focus-visible {
+  outline: 4px solid var(--ink);
+  box-shadow: 0 0 0 3px white;
+  outline-offset: 3px;
+}
+.cv-ui-cursor {
+  position: fixed;
+  z-index: 9999;
+  width: 28px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+  border: 3px solid white;
+  border-radius: 50%;
+  background: var(--apricot);
+  box-shadow: 0 0 0 3px var(--ink);
+  pointer-events: none;
+}
+.cv-ui-cursor.is-pointing { background: var(--butter); }
+.cv-ui-cursor.is-dwelling { background: var(--mint); }
+@property --mouse-progress {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@keyframes dwell { to { --mouse-progress: 1; } }
+.mouse-dwell { animation: dwell var(--review-delay) linear forwards; }
+:is(button, a):is(.is-dwelling, .mouse-dwell)::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: clamp(38px, 4.5vh, 56px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(closest-side, white 62%, transparent 64%),
+    conic-gradient(var(--accent) calc(max(var(--dwell-progress, 0), var(--mouse-progress)) * 1turn), var(--paper) 0);
+  box-shadow: 0 0 0 2px var(--ink);
 }
 @media (prefers-reduced-motion: reduce) {
-  :root button:not(:disabled):not(:is(.photo-sticker-editor__image,.recent-photo-button)) { transition: none; }
-  :root button:not(:disabled):not(:is(.photo-sticker-editor__image,.recent-photo-button)):hover,
-  :root button:not(:disabled):not(:is(.photo-sticker-editor__image,.recent-photo-button)):active { transform: none; }
-}
-
-/* The full recent-photo row stays clickable; feedback hugs its arrow only. */
-@media (hover: hover) and (pointer: fine) {
-  :root .recent-photo-button .recent-photo-open {
-    transition: transform 140ms ease, border-color 140ms ease;
-  }
-  :root .recent-photo-button:hover:not(:disabled) .recent-photo-open {
-    transform: scale(1.025);
-    box-shadow: 0 0 0 1px var(--booth-accent,#c4b5fd), 0 0 10px 1px color-mix(in srgb,var(--booth-accent,#c4b5fd) 45%,transparent);
-  }
-  :root .recent-photo-button:active:not(:disabled) .recent-photo-open {
-    transform: scale(.97);
-    box-shadow: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  :root .recent-photo-button .recent-photo-open { transition: none; }
-  :root .recent-photo-button:hover:not(:disabled) .recent-photo-open,
-  :root .recent-photo-button:active:not(:disabled) .recent-photo-open { transform: none; }
+  button, a.secondary-button { transition: none; }
 }

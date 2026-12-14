@@ -1,25 +1,16 @@
-import { createElement } from "react";
 import { FRAME_CATALOG } from "./frameCatalog";
 import { PAPER_FRAMES, PLAIN_THUMBNAIL, renderPaperStrip, renderPlainStrip } from "./paperFrames";
 
-function frameThumbnail(src, label) {
-  return createElement("img", {
-    src,
-    alt: label,
-    title: label,
-    draggable: false,
-    loading: "lazy",
-    decoding: "async",
-    style: { width: 76, height: 76, objectFit: "contain", display: "block" },
-  });
-}
-
 export const STRIP_TEMPLATES = [
-  { id: "plain", name: frameThumbnail(PLAIN_THUMBNAIL, "Trắng / Không họa tiết") },
-  ...[...FRAME_CATALOG, ...PAPER_FRAMES].map((frame) => ({
-    id: frame.id, name: frameThumbnail(frame.src, `Khung ${frame.label}`),
-  })),
+  { id: "plain", label: "Không khung", src: PLAIN_THUMBNAIL },
+  ...FRAME_CATALOG, ...PAPER_FRAMES,
 ];
+
+// Keep preview coordinates with the cached file, outside the exported pixels.
+const layouts = new WeakMap();
+export function previewLayout(file) {
+  return layouts.get(file);
+}
 
 const photoCache = new Map();
 function loadImage(src) {
@@ -217,7 +208,7 @@ function clipToFrame(ctx, borderCtx, width, height) {
   ctx.putImageData(photo, 0, 0);
 }
 
-async function composeDecorated(images, config, renderScale) {
+async function composeDecorated(images, config, renderScale, layout) {
   const frame = await loadFrame(config.src);
   const canvas = document.createElement("canvas");
   const width = 1600;
@@ -240,6 +231,7 @@ async function composeDecorated(images, config, renderScale) {
 
   let y = top;
   images.forEach((image, index) => {
+    layout?.regions.push({ x: margin, y, width: photoWidth, height: heights[index] });
     ctx.drawImage(image, margin, y, photoWidth, heights[index]);
     y += heights[index];
     if (index < images.length - 1) {
@@ -257,7 +249,7 @@ async function composeDecorated(images, config, renderScale) {
   clipToFrame(ctx, borderCtx, canvas.width, canvas.height);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(borderCanvas, 0, 0);
-  return exportPng(canvas);
+  return canvas;
 }
 
 export async function composePhotoStrip(photos, templateId = "plain", options = {}) {
@@ -266,22 +258,26 @@ export async function composePhotoStrip(photos, templateId = "plain", options = 
     ? JSON.stringify([templateId, preview, photos.map((photo) => photo.previewUrl)])
     : null;
   if (key && resultCache.has(key)) return remember(key, resultCache.get(key));
-  const file = await renderPhotoStrip(photos, templateId, preview ? 0.5 : 1);
+  const layout = preview ? { width: 1600, regions: [] } : null;
+  const scale = preview ? 0.5 : 1;
+  const canvas = await renderPhotoStrip(photos, templateId, scale, layout);
+  const file = await exportPng(canvas);
+  if (layout) layouts.set(file, { ...layout, height: canvas.height / scale });
   return remember(key, file);
 }
 
-async function renderPhotoStrip(photos, templateId, renderScale) {
+async function renderPhotoStrip(photos, templateId, renderScale, layout) {
   if (photos.length < 1 || photos.length > 5) {
     throw new Error("Hãy chọn từ 1 đến 5 ảnh.");
   }
   const images = await Promise.all(photos.map((photo) => loadImage(photo.previewUrl)));
-  if (templateId === "plain") return exportPng(renderPlainStrip(images, renderScale));
+  if (templateId === "plain") return renderPlainStrip(images, renderScale, layout);
   const paper = PAPER_FRAMES.find((frame) => frame.id === templateId);
   if (paper) {
     const frame = await loadFrame(paper.src);
-    return exportPng(renderPaperStrip(images, frame, paper, renderScale));
+    return renderPaperStrip(images, frame, paper, renderScale, layout);
   }
   const config = FRAME_CATALOG.find((frame) => frame.id === templateId);
-  if (config) return composeDecorated(images, config, renderScale);
+  if (config) return composeDecorated(images, config, renderScale, layout);
   throw new Error("Mẫu khung không tồn tại.");
 }

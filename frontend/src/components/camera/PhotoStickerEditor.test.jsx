@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {adjustmentFromPercent,adjustmentToPercent} from './PhotoStickerEditor';
+import {adjustmentFromPercent,adjustmentToPercent} from '../../utils/stickerAdjustment';
 
 describe('0–100 sticker adjustment controls',()=>{
   it.each(['scale','angle','dx','dy'])('%s defaults to 50 when left blank',kind=>{

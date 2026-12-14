@@ -1,56 +1,26 @@
-/* Fixed light appearance. Webcam and exported photos keep the real camera scene. */
-:root:root {
-  color-scheme: light;
-  color: #172033;
-  background: #fff;
-  --booth-foreground: #172033;
-  --booth-muted: #475569;
-  --booth-surface: #fff;
-  --booth-panel: #f1f5f9;
-  --booth-button: #fff;
-  --booth-border: #94a3b8;
-  --booth-accent: #6d28d9;
+.control-panel, .photo-panel, .strip-preview, .editor-tools, .qr-instructions, .qr-preview {
+  background: var(--white);
+  border: 1px solid #ded2bf;
+  border-radius: var(--panel-radius);
+  padding: var(--pad);
+  min-width: 0;
+  min-height: 0;
 }
-body { background: #fff; }
-:root :is(.strip-review,.qr-screen,.capture-screen,.photo-review,.photo-sticker-editor__selection,.photo-sticker-editor__settings) {
-  background: var(--booth-surface);
-  border-color: var(--booth-border);
-  color: var(--booth-foreground);
+.strip-canvas, .editor-picture, .qr-preview {
+  background: var(--paper);
+  border-radius: var(--card-radius);
 }
-:root :is(.control-panel,.photo-panel,.saved-albums,.qr-footer) {
-  background: var(--booth-panel);
-  border-color: var(--booth-border);
-  color: var(--booth-foreground);
-}
-:root :is(.secondary-button,.audio-button,.debug-button,.panel-button,.scroll-button,.sticker-option,.strip-review__check,.photo-sticker-editor button,.photo-sticker-editor select,.photo-sticker-editor input[type="number"],.frame-option) {
-  background: var(--booth-button);
-  border-color: var(--booth-border);
-  color: var(--booth-foreground);
-}
-:root .photo-sticker-editor .photo-sticker-editor__image { background: transparent; }
-:root :is(.brand span,.system-status,.interaction-hint,.photo-feedback,.camera-photo-count,.muted-text,.placed-sticker-row,.qr-footer p,.qr-heading p,.qr-instructions p,.selected-label,.photo-panel-heading span,.recent-photo-empty) { color: var(--booth-muted); }
-:root :is(.brand h1,.qr-heading h2,.qr-instructions a) { color: var(--booth-accent); }
-:root :is(.instructions,.instructions li) { color: var(--booth-foreground); }
-:root :is(.secondary-button,.photo-sticker-editor button)[aria-pressed="true"] { background: #166534; color: #fff; border-color: #86efac; }
-:root :is(.panel-button,.frame-option)[aria-pressed="true"] { background: #43308a; color: #fff; border-color: #c4b5fd; }
-:root .sticker-option.is-selected { border-color: #16a34a; box-shadow: 0 0 0 2px #16a34a44; }
-:root :is(.app-header,.interaction-hint,.camera-toolbar,.photo-feedback) {
-  background: #fff;
-  color: var(--booth-foreground);
-  border: 1px solid #cbd5e1;
+.toast, .notice {
+  position: absolute;
+  z-index: 6;
+  max-width: calc(100% - 32px);
+  padding: 10px 16px;
   border-radius: 14px;
-  padding: 12px 14px;
+  color: var(--white);
+  background: var(--ink);
+  pointer-events: none;
+  font-size: var(--small);
+  font-weight: 600;
 }
-:root .interaction-hint { margin-block: 12px; }
-:root .camera-toolbar { margin-top: 12px; }
-:root .photo-feedback { margin-bottom: 12px; }
-:root .panel-scroll-controls { border-color: var(--booth-border); }
-:root .panel-scroll { scrollbar-color: #94a3b8 #f1f5f9; }
-:root .photo-sticker-editor__control input[type="range"] { accent-color: #7c3aed; }
-
-/* Header and live status text do not need surrounding cards. */
-:root :is(.app-header,.interaction-hint,.photo-feedback) {
-  border-color: transparent;
-  border-radius: 0;
-  box-shadow: none;
-}
+.toast { bottom: 16px; left: 16px; }
+.notice { top: 16px; left: 16px; background: var(--cream); color: var(--accent); border: 2px solid; }

@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -11,7 +12,7 @@ import { qualityEnabled, qualityMetricsEnabled, stableOwnership, commitTracking,
 import { CvEngine, QualityMetrics, DEFAULT_ENGINE } from "spacebooth-cv";
 import useWebcam from "../../hooks/useWebcam";
 import useCountdownAudio from "../../hooks/useCountdownAudio";
-import { createPhotoSession, getPhotoSessions } from "../../firebase";
+import { createPhotoSession } from "../../firebase";
 import { CvUiContext } from "./CvUiContext";
 import CountdownOverlay from "./CountdownOverlay";
 import CaptureScreen from "./CaptureScreen";
@@ -58,14 +59,14 @@ function drawArming(ctx, size, data, captureProgress) {
         -Math.PI / 2,
         -Math.PI / 2 + data.controller.progress * Math.PI * 2,
       );
-      ctx.strokeStyle = "#facc15";
+      ctx.strokeStyle = "#ffe18a";
       ctx.lineWidth = 6;
       ctx.stroke();
     }
   }
 
   if (captureProgress > 0) {
-    ctx.fillStyle = "rgba(15,23,42,.85)";
+    ctx.fillStyle = "rgba(66,59,56,.9)";
     ctx.fillRect(12, 12, size.width - 24, 42);
     ctx.fillStyle = "#ffffff";
     ctx.font = "18px system-ui, sans-serif";
@@ -82,22 +83,12 @@ function drawArming(ctx, size, data, captureProgress) {
   ctx.restore();
 }
 
-function formatSessionDate(timestamp) {
-  const date =
-    timestamp?.toDate?.() ?? (timestamp ? new Date(timestamp) : null);
-
-  if (!date || Number.isNaN(date.getTime())) return "Chưa có thời gian";
-
-  return new Intl.DateTimeFormat("vi-VN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
 export default function CameraStage({
-  frame: _frame,
   onPhaseChange,
-  interactionMessage = "",
+  onEditing,
+  warning,
+  recovery,
+  toast,
   recentPhotosPanel = null,
 }) {
   const bridge = useContext(CvUiContext);
@@ -139,15 +130,9 @@ export default function CameraStage({
   const [flash, setFlash] = useState(false);
   const [photos, setPhotos] = useState([]);
   const [feedback, setFeedback] = useState("");
-  const [reviewMessage, setReviewMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [cvStatus, setCvStatus] = useState("waiting");
-  const [cvError, setCvError] = useState("");
-  const [albums, setAlbums] = useState([]);
-  const [albumError, setAlbumError] = useState("");
-  const [loadingAlbums, setLoadingAlbums] = useState(true);
   const [reviewHost, setReviewHost] = useState(null);
-  const [reviewHeight, setReviewHeight] = useState(480);
   const [savedSession, setSavedSession] = useState(null);
 
   // Debug Mode state
@@ -162,7 +147,7 @@ export default function CameraStage({
     setPhase(next);
   }, []);
 
-  useEffect(() => { onPhaseChange?.(phase); }, [phase, onPhaseChange]);
+  useLayoutEffect(() => { onPhaseChange?.(phase); }, [phase, onPhaseChange]);
   const updatePhotos = useCallback((next) => {
     photosRef.current = next;
     setPhotos(next);
@@ -207,82 +192,14 @@ export default function CameraStage({
     };
   }, []);
 
-  useEffect(() => {
-    const root = rootRef.current;
-    const stage = root?.querySelector(".camera-stage");
-
-    if (!root || !stage) return;
-
-    const host = root.closest(".booth-layout");
-    if (!host) return;
-    setReviewHost(host);
-
-    function measure() {
-      const rect = host.getBoundingClientRect();
-      // Absolutely positioned review screens do not contribute to this height.
-      // Cover the entire live layout, including the log and recent-photo panel.
-      const height = Math.ceil(Math.max(rect.height, window.innerHeight - rect.top - 20));
-      setReviewHeight(previous => previous === height ? previous : height);
-    }
-
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(host);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!reviewHost) return;
-    reviewHost.toggleAttribute("data-review-open", phase === "review" || phase === "qr");
-    return () => reviewHost.removeAttribute("data-review-open");
-  }, [phase, reviewHost]);
-
-  const loadAlbums = useCallback(async () => {
-    try {
-      const result = await getPhotoSessions();
-
-      if (mountedRef.current) {
-        setAlbums(result);
-        setAlbumError("");
-      }
-    } catch (loadError) {
-      if (mountedRef.current) {
-        setAlbumError(loadError.message || "Không thể tải album.");
-      }
-    } finally {
-      if (mountedRef.current) setLoadingAlbums(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-
-    getPhotoSessions()
-      .then((result) => {
-        if (active) setAlbums(result);
-      })
-      .catch((loadError) => {
-        if (active) {
-          setAlbumError(loadError.message || "Không thể tải album.");
-        }
-      })
-      .finally(() => {
-        if (active) setLoadingAlbums(false);
-      });
-
-    return () => {
-      active = false;
-    };
+  useLayoutEffect(() => {
+    setReviewHost(rootRef.current.closest(".booth-layout"));
   }, []);
 
   const startCountdown = useCallback(() => {
     if (phaseRef.current !== "live" || savingRef.current) return;
     const effectNotice = bridge?.getEffectNotice?.();
-    if (effectNotice) { setFeedback(effectNotice); return; }
+    if (effectNotice) return;
 
     const video = videoRef.current;
 
@@ -292,18 +209,15 @@ export default function CameraStage({
       video.readyState < 2 ||
       video.videoWidth === 0
     ) {
-      setFeedback("Camera chưa sẵn sàng.");
+      bridge.notify("Camera chưa sẵn sàng.");
       return;
     }
 
-    if (photosRef.current.length >= MAX_PHOTOS) {
-      setFeedback("Đã đủ 5 ảnh. Hãy xem và lưu ảnh trước.");
-      return;
-    }
+    if (photosRef.current.length >= MAX_PHOTOS) return;
 
     bridge?.resetInteraction?.();
     progressRef.current = 0;
-    lastSecondRef.current = 10;
+    lastSecondRef.current = COUNTDOWN_MS / 1000;
     deadlineRef.current = performance.now() + COUNTDOWN_MS;
 
     countdownPausedRef.current = false;
@@ -314,9 +228,9 @@ export default function CameraStage({
     setTrackingNotice("");
 
     setFeedback("");
-    setSeconds(10);
+    setSeconds(COUNTDOWN_MS / 1000);
     changePhase("countdown");
-    playTick(10);
+    playTick(COUNTDOWN_MS / 1000);
   }, [status, videoRef, bridge, changePhase, playTick]);
 
   useEffect(() => {
@@ -333,12 +247,12 @@ export default function CameraStage({
     // Pre-snapshot validation: verify sticker transforms are safe
     const validation = bridge?.validateSnapshotTransforms?.(dataRef.current?.faces ?? []) ?? { valid: true };
     if (!validation.valid) {
-      setFeedback(validation.reason || "Không thể chụp do mất dấu vị trí sticker.");
+
       countdownPausedRef.current = true;
       pausedRemainingMsRef.current = 1500;
       recoveryStableStartRef.current = 0;
       setCountdownPaused(true);
-      setCountdownPauseMessage("Đã tạm dừng đếm ngược để đảm bảo sticker được đặt chính xác.");
+      setCountdownPauseMessage("Hãy nhìn về phía camera để tiếp tục.");
       return;
     }
 
@@ -418,7 +332,7 @@ export default function CameraStage({
         { id, file, previewUrl, faces: capturedFaces },
       ]);
 
-      setReviewMessage("");
+      bridge.notify("Đã chụp ảnh thành công.");
       setFeedback("");
       changePhase("live");
     }, "image/png");
@@ -445,6 +359,11 @@ export default function CameraStage({
     let animationId;
 
     function tick() {
+      if (status === "error") {
+        changePhase("live");
+        setSeconds(null);
+        return;
+      }
       const now = performance.now();
       const trackingStatus = bridge?.getTrackingStatus?.();
 
@@ -457,7 +376,7 @@ export default function CameraStage({
         recoveryStableStartRef.current = 0;
         setCountdownPaused(true);
         setCountdownPauseMessage(
-          "Đã tạm dừng đếm ngược để đảm bảo sticker được đặt chính xác.",
+          "Hãy nhìn về phía camera để tiếp tục.",
         );
       } else if (countdownPausedRef.current) {
         // Paused: wait for stable recovery (500ms continuous tracking)
@@ -505,10 +424,10 @@ export default function CameraStage({
       animationId = requestAnimationFrame(tick);
     }
 
-    tick();
+    animationId = requestAnimationFrame(tick);
 
     return () => cancelAnimationFrame(animationId);
-  }, [phase, playTick, bridge]);
+  }, [phase, playTick, bridge, status, changePhase]);
 
   useEffect(() => {
     if (status !== "ready") return;
@@ -547,7 +466,7 @@ export default function CameraStage({
 
       engine.on("release", () => {
         if (active) {
-          bridge?.resetInteraction?.("Mất quyền điều khiển.");
+          bridge?.resetInteraction?.();
         }
       }),
 
@@ -572,14 +491,14 @@ export default function CameraStage({
         }
 
         setCvStatus("ready");
-        setCvError("");
+
       })
       .catch((startError) => {
         engine.stop();
 
         if (active) {
           setCvStatus("error");
-          setCvError(startError.message || "Không tải được nhận diện.");
+          console.error(startError);
         }
       });
 
@@ -722,13 +641,13 @@ export default function CameraStage({
   }, [status, videoRef, bridge, debugMode]);
 
   function retryCamera() {
+    setFeedback("");
     if (phaseRef.current === "countdown") {
       changePhase("live");
       setSeconds(null);
     }
 
     setCvStatus("waiting");
-    setCvError("");
     retry();
   }
 
@@ -736,13 +655,11 @@ export default function CameraStage({
     if (phaseRef.current !== "live" || photosRef.current.length === 0) return;
 
     bridge?.resetInteraction?.();
-    setReviewMessage("");
     changePhase("review");
   }, [bridge, changePhase]);
 
   function backToCamera() {
     if (savingRef.current) return;
-    setReviewMessage("");
     changePhase("live");
   }
 
@@ -758,23 +675,20 @@ export default function CameraStage({
       selected.length !== selectedIds.length ||
       !(stripFile instanceof File)
     ) {
-      setReviewMessage("Hãy chọn ảnh và đợi tạo xong dải xem trước.");
-      return;
+      throw new Error("Hãy chọn ảnh và đợi tạo xong dải xem trước.");
     }
 
     savingRef.current = true;
     setSaving(true);
-    setReviewMessage("Đang lưu dải ảnh…");
-
     try {
       const result = await createPhotoSession([stripFile]);
-
       if (!mountedRef.current) return;
-
-      if (!result.success) {
-        setReviewMessage(`Lưu thất bại: ${result.error}`);
-        return;
-      }
+      if (!result.success) throw new Error("Chưa lưu được ảnh. Kiểm tra kết nối và thử lại.");
+      const urls = (result.urls ?? []).filter(url => {
+        try { return new URL(url).protocol === "https:"; }
+        catch { return false; }
+      });
+      if (!urls.length) throw new Error("Chưa nhận được liên kết tải ảnh. Hãy thử lưu lại.");
 
       const savedIds = new Set(selected.map((photo) => photo.id));
       const remaining = photosRef.current.filter(
@@ -792,48 +706,9 @@ export default function CameraStage({
         bridge?.clearStickers();
       }
 
-      setFeedback(
-        `Đã lưu dải gồm ${selected.length} ảnh. ${
-          remaining.length > 0
-            ? `Còn ${remaining.length} ảnh chưa lưu.`
-            : "Có thể bắt đầu lượt chụp mới."
-        }`,
-      );
-
-      const downloadableUrls = (result.urls ?? []).filter((url) => {
-        try {
-          return new URL(url).protocol === "https:";
-        } catch {
-          return false;
-        }
-      });
-
-      if (downloadableUrls.length > 0) {
-        setSavedSession({
-          sessionId: result.sessionId,
-          urls: downloadableUrls,
-        });
-        setReviewMessage("");
-        bridge?.resetInteraction?.();
-        changePhase("qr");
-      } else if (remaining.length === 0) {
-        changePhase("live");
-        setFeedback(
-          "Đã lưu ảnh nhưng chưa nhận được liên kết QR. Kiểm tra Album đã lưu.",
-        );
-      } else {
-        setReviewMessage(
-          "Đã lưu ảnh nhưng chưa nhận được liên kết QR. Kiểm tra Album đã lưu.",
-        );
-      }
-
-      await loadAlbums();
-    } catch (saveError) {
-      if (mountedRef.current) {
-        setReviewMessage(
-          `Không thể lưu ảnh: ${saveError.message || "Hãy thử lại."}`,
-        );
-      }
+      setSavedSession({ sessionId: result.sessionId, urls });
+      bridge?.resetInteraction?.();
+      changePhase("qr");
     } finally {
       savingRef.current = false;
       if (mountedRef.current) setSaving(false);
@@ -844,7 +719,6 @@ export default function CameraStage({
     if (savingRef.current) return;
 
     setSavedSession(null);
-    setReviewMessage("");
     const nextPhase = photosRef.current.length > 0 ? "review" : "live";
     changePhase(nextPhase);
   }
@@ -862,10 +736,8 @@ export default function CameraStage({
     updatePhotos(remaining);
 
     if (remaining.length === 0) {
-      setFeedback("Đã bỏ ảnh cuối cùng của lượt hiện tại.");
+      bridge.notify("Đã xóa ảnh cuối cùng.");
       changePhase("live");
-    } else {
-      setReviewMessage("Đã bỏ ảnh khỏi lượt hiện tại.");
     }
   }
 
@@ -878,7 +750,7 @@ export default function CameraStage({
   }, [photos, openReview, phase, saving, bridge]);
 
   return (
-    <section ref={rootRef} className="camera-section">
+    <section ref={rootRef} className="camera-section" aria-label="Chụp ảnh AR">
       <div className="camera-stage" style={{ aspectRatio }}>
         <video ref={videoRef} autoPlay muted playsInline hidden />
 
@@ -904,19 +776,18 @@ export default function CameraStage({
           pauseMessage={countdownPauseMessage}
         />
 
-        {trackingNotice && phase !== "review" && phase !== "qr" && (
-          <div
-            className={`tracking-status-banner ${
-              trackingNotice.includes("giữ")
-                ? "is-hold"
-                : trackingNotice.includes("lại")
-                  ? "is-recovery"
-                  : "is-lost"
-            }`}
-            role="status"
-          >
-            {trackingNotice}
-          </div>
+        {status === "ready" && phase === "live" && (
+          <>
+            {cvStatus === "error" ? (
+              <div className="cv-error" role="alert">
+                <p>Không tải được nhận diện tay.</p>
+                <button type="button" data-cv-selectable onClick={retryCamera}>Thử lại</button>
+              </div>
+            ) : (trackingNotice || warning || feedback || audio.error) && (
+              <p className="notice" role="status">{trackingNotice || warning || feedback || audio.error}</p>
+            )}
+            {toast}
+          </>
         )}
 
         {visionDebugOn && <MetricsHud logger={metricsLogger} />}
@@ -999,7 +870,7 @@ export default function CameraStage({
             ) : (
               <>
                 <p role="alert">{error}</p>
-                <button type="button" onClick={retryCamera}>
+                <button type="button" data-cv-selectable onClick={retryCamera}>
                   Thử lại
                 </button>
               </>
@@ -1008,30 +879,16 @@ export default function CameraStage({
         )}
       </div>
 
-      {(phase === "live" || phase === "countdown") && <p className="photo-feedback" role="status">
-        {audio.error ||
-          feedback ||
-          interactionMessage}
-      </p>}
-
       {recentPhotosPanel}
 
-      {status === "ready" && cvStatus === "error" && (
-        <div className="cv-error" role="alert">
-          <p>Nhận diện chưa hoạt động: {cvError}</p>
-          <button type="button" onClick={retryCamera}>
-            Thử lại nhận diện
-          </button>
-        </div>
-      )}
-
-      {phase === "review" && photos.length > 0 && (
+      {phase !== "qr" && photos.length > 0 && (
         <CaptureScreen
           host={reviewHost}
-          height={reviewHeight}
+          visible={phase === "review"}
+          recovery={recovery}
+          onEditing={onEditing}
           photos={photos}
           saving={saving}
-          message={reviewMessage}
           onBack={backToCamera}
           onSave={saveSelectedPhotos}
           onDiscard={discardPhoto}
@@ -1041,7 +898,6 @@ export default function CameraStage({
         <QRDisplay
           key={savedSession.sessionId}
           host={reviewHost}
-          height={reviewHeight}
           session={savedSession}
           remainingCount={photos.length}
           onBack={closeQr}

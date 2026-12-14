@@ -95,7 +95,7 @@ function extraBand(frame, config, rows) {
   return rows.extra;
 }
 
-export function renderPaperStrip(images, frame, config, renderScale) {
+export function renderPaperStrip(images, frame, config, renderScale, layout) {
   const [x, cropY, width, height] = config.crop;
   const scale = 1600 / width * renderScale;
   const rows = prepareBands(frame, config);
@@ -122,6 +122,11 @@ export function renderPaperStrip(images, frame, config, renderScale) {
     if (row.art) ctx.drawImage(row.art, 0, 0, width, rowHeight, 0, 0, width * scale, rowHeight * scale);
     else ctx.drawImage(frame, x, row.sy, width, rowHeight, 0, 0, width * scale, rowHeight * scale);
     pieces.push({ layer, y: Math.round(cursor), row });
+    layout?.regions.push({
+      x: (left - x) * scale / renderScale,
+      y: (Math.round(cursor) + (top - row.sy) * scale) / renderScale,
+      width: w * scale / renderScale, height: h * scale / renderScale,
+    });
     cursor += layer.height;
   });
   const last = pieces[pieces.length - 1];
@@ -145,7 +150,7 @@ export function renderPaperStrip(images, frame, config, renderScale) {
   return canvas;
 }
 
-export function renderPlainStrip(images, renderScale) {
+export function renderPlainStrip(images, renderScale, layout) {
   const width = 1600, margin = 26, gap = 26, photoWidth = width - margin * 2;
   const heights = images.map((im) => Math.round(photoWidth * im.naturalHeight / im.naturalWidth));
   const height = margin * 2 + heights.reduce((a, b) => a + b, 0) + gap * (images.length - 1);
@@ -155,6 +160,7 @@ export function renderPlainStrip(images, renderScale) {
   ctx.fillRect(0, 0, width, height);
   let y = margin;
   images.forEach((im, i) => {
+    layout?.regions.push({ x: margin, y, width: photoWidth, height: heights[i] });
     ctx.drawImage(im, margin, y, photoWidth, heights[i]);
     y += heights[i] + gap;
   });
