@@ -1,244 +1,38 @@
-.sticker-grid {
+.sticker-picker {
+  display: grid;
+  position: relative;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--gap);
+  height: 100%;
+  min-height: 0;
+}
+.sticker-grid, .frame-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: var(--gap);
+  min-height: 0;
 }
-
-.sticker-option {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  min-height: 124px;
-  padding: 12px;
-  border: 2px solid #64748b;
-  border-radius: 12px;
-  color: #f8fafc;
-  background: #0f172a;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
-  overflow: visible;
+.frame-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+button.sticker-option, .frame-grid button {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: clamp(6px, 1vh, 14px);
+  min-height: 0;
+  border-radius: var(--card-radius);
 }
-
-.sticker-option:hover {
-  background: #334155;
-}
-
-.sticker-preview-wrapper {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 86px;
-  height: 80px;
-}
-
-.sticker-option img {
-  width: 76px;
-  height: 70px;
-  object-fit: contain;
-  pointer-events: none;
-  user-select: none;
-  z-index: 1;
-}
-
-/* Dwell progress indicator ring */
-.dwell-progress-ring {
-  position: absolute;
-  inset: -6px;
-  width: calc(100% + 12px);
-  height: calc(100% + 12px);
-  pointer-events: none;
-  transform: rotate(-90deg);
-  opacity: 0;
-  transition: opacity 0.2s ease;
-  z-index: 2;
-}
-
-.sticker-option.cv-hover .dwell-progress-ring,
-.sticker-option.is-dwelling .dwell-progress-ring,
-.sticker-option.is-selected .dwell-progress-ring {
-  opacity: 1;
-}
-
-.dwell-ring-bg {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.12);
-  stroke-width: 6;
-}
-
-.dwell-ring-fill {
-  fill: none;
-  stroke: #38bdf8;
-  stroke-width: 6;
-  stroke-linecap: round;
-  stroke-dasharray: 276.46;
-  stroke-dashoffset: calc(276.46 * (1 - var(--dwell-progress, 0)));
-  transition: stroke-dashoffset 0.04s linear, stroke 0.2s ease;
-}
-
-/* Hover & Dwelling states */
-.sticker-option.cv-hover {
-  border-color: #38bdf8;
-  box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
-  transform: scale(1.02);
-}
-
-.sticker-option.is-dwelling {
-  border-color: #facc15;
-  box-shadow: 0 0 20px rgba(250, 204, 21, 0.45);
-  transform: scale(1.04);
-}
-
-.sticker-option.is-dwelling .dwell-ring-fill {
-  stroke: #facc15;
-}
-
-/* Success Snap state */
-.sticker-option.is-selected {
-  border-color: #4ade80;
-  box-shadow: 0 0 26px rgba(74, 222, 128, 0.55);
-  transform: scale(1.06);
-  animation: stickerSnapPulse 0.45s ease;
-}
-
-.sticker-option.is-selected .dwell-ring-fill {
-  stroke: #4ade80;
-}
-
+.sticker-option img, .frame-grid img { width: 100%; height: 100%; min-height: 0; }
 .dwell-snap-badge {
   position: absolute;
-  bottom: 0;
-  right: 0;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: #22c55e;
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: bold;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
-  z-index: 3;
-  animation: badgePop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  right: 8px;
+  top: 8px;
+  background: var(--success);
+  color: white;
+  width: clamp(26px, 3.4vh, 40px);
+  border: 0;
 }
-
-@keyframes stickerSnapPulse {
-  0% { transform: scale(1.04); }
-  50% { transform: scale(1.1); }
-  100% { transform: scale(1.06); }
-}
-
-@keyframes badgePop {
-  0% { transform: scale(0); }
-  100% { transform: scale(1); }
-}
-
-.placed-stickers {
-  margin-top: 0;
-}
-
-.placed-stickers h3 {
-  font-size: 0.95rem;
-}
-
-.placed-sticker-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-  color: #cbd5e1;
-  font-size: 0.85rem;
-}
-
-.placed-sticker-row > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.remove-sticker-button {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 48px;
-  height: 48px;
-  padding: 0;
-  border: 1px solid #9f4051;
-  border-radius: 12px;
-  color: #f87171;
-  background: #0f172a;
-}
-
-.remove-sticker-button span {
-  font-size: 32px;
-  line-height: 1;
-  pointer-events: none;
-}
-
-.remove-sticker-button:hover {
-  color: #fca5a5;
-  background: #451a24;
-  border-color: #f87171;
-}
-
-.clear-stickers-button {
-  width: 100%;
-  min-height: 48px;
-  margin-top: 12px;
-  padding: 10px 16px;
-  border: 1px solid #b91c1c;
-  border-radius: 12px;
-  color: #ffffff;
-  background: #b91c1c;
-  font-weight: 600;
-}
-
-.clear-stickers-button:hover:not(:disabled) {
-  background: #991b1b;
-  border-color: #991b1b;
-}
-
-.clear-stickers-button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-/* The enclosing .panel-scroll owns scrolling and the arrow controls. */
-.sticker-grid {
-  padding: 8px;
-}
-
-/* Keep removal available outside the shared scrolling region. */
-.panel-scroll-controls .panel-clear-stickers {
-  grid-column: 1 / -1;
-  margin-top: 0;
-}
-
-.panel-scroll.panel-paged { overflow: visible; scrollbar-gutter: auto; }
-.panel-paged .panel-content {
-  height: 100%; padding: 4px;
-  display: grid; grid-template-rows: minmax(0, 1fr) auto;
-}
-.panel-paged .sticker-grid {
-  grid-template-rows: repeat(3, minmax(0, 1fr));
-  gap: clamp(12px, 2vh, 24px);
-}
-.panel-paged .sticker-option {
-  min-height: 0; padding: 8px; gap: 4px;
-}
-.panel-paged .sticker-preview-wrapper {
-  width: min(100%, 116px); height: 104px; min-height: 0; flex-shrink: 1;
-}
-.panel-paged .sticker-option img { width: 100%; height: 100%; }
-.sticker-pages {
-  display: grid; grid-template-columns: 1fr auto 1fr;
-  align-items: center; gap: 12px; padding: 10px 6px 4px;
-}
-.sticker-pages .secondary-button { min-height: 62px; padding-inline: 8px; }
-@media (max-width: 900px) {
-  .panel-paged .sticker-grid { grid-template-rows: repeat(3, 166px); }
-}
+.placed-stickers { display: grid; gap: var(--gap); }
+.placed-sticker-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.placed-sticker-row button { min-width: 120px; }

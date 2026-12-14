@@ -90,6 +90,9 @@ export interface TrackedFace {
   stale: boolean;
   /** Timestamp of the actual face detection, not the UI repaint. */
   lastSeen?: number;
+  /** Global sticker state keyed by this track, independent of gesture eligibility. */
+  stickerIds?: string[];
+  stickerCommittedAt?: number;
 }
 
 export type ControllerState =
@@ -97,8 +100,69 @@ export type ControllerState =
   | { kind: "arming"; handId: number; progress: number }
   | { kind: "locked"; handId: number };
 
+export type OwnershipCommitState = "unmatched" | "pending" | "committed" | "released";
+
+export type OwnershipMode = "commit" | "legacy";
+
+export interface OwnershipTrackDebug {
+  handId: number;
+  state: OwnershipCommitState;
+  faceId: number | null;
+  candidateFaceIds: number[];
+  marginPercent: number | null;
+  marginUnbounded: boolean;
+  lostFrames: number;
+  anchors?: { wrist: Point; face: Point };
+  releasedAt?: number;
+  reason?: "continuity" | "active_zone" | "handoff";
+}
+
+export interface OwnershipChainDebug {
+  handId: number;
+  faceId: number;
+  source: "pose" | "fallback";
+  nose?: Point;
+  shoulder?: Point;
+  elbow?: Point;
+  wrist?: Point;
+  wristVisibility?: number;
+  wristPresence?: number;
+}
+
+export interface OwnershipFaceDebug {
+  faceId: number;
+  eligible: boolean;
+  coverage: number;
+  status: "IN_ZONE" | "OUT_ZONE" | "COOLDOWN";
+  stickerLocked: boolean;
+}
+
+export interface OwnershipDebug {
+  mode: OwnershipMode;
+  faces?: OwnershipFaceDebug[];
+  chains?: OwnershipChainDebug[];
+  handZone?: { xMin: number; xMax: number; yMin: number; yMax: number } | null;
+  tracks: OwnershipTrackDebug[];
+  releases: OwnershipTrackDebug[];
+  activeZone: { xMin: number; xMax: number; yMin: number; yMax: number } | null;
+}
+
+export interface OwnershipTransition {
+  type: "entry_started" | "committed" | "released";
+  at: number;
+  handId: number;
+  faceId: number | null;
+  marginPercent: number | null;
+  marginUnbounded: boolean;
+  lostFrames: number;
+  reason?: "continuity" | "active_zone" | "handoff";
+}
+
 export interface ControllerTarget {
   status: "pending" | "confirmed" | "ambiguous" | "unavailable";
+  commitState?: OwnershipCommitState;
+  /** Deadline from the committed track while continuity is temporarily lost. */
+  continuityGraceUntil?: number;
   handId: number | null;
   faceId: number | null;
   observedAt: number | null;
@@ -113,7 +177,21 @@ export interface FrameStats {
   faceUpdated: boolean;
 }
 
+export type RelativeDistance = "NEAR" | "OPTIMAL" | "EDGE";
+
 export interface FrameInfo {
+  detectionLimits?: { hands: number; faces: number; poses: number };
+  /** Diagnostic only. Placement still requires a fresh confirmed controllerTarget. */
+  enrolledStickerFaceId?: number | null;
+  ownershipState?: OwnershipCommitState;
+  ownershipMode?: OwnershipMode;
+  ownershipDebug?: OwnershipDebug;
+  inputQuality?: {
+    faceDistances: Map<number, RelativeDistance>;
+    handDistances: Map<number, RelativeDistance>;
+    relativeDistance: RelativeDistance | null;
+    scan: "full" | "crop";
+  };
   hands: TrackedHand[];
   faces: TrackedFace[];
   controller: ControllerState;
@@ -130,6 +208,7 @@ export interface FrameInfo {
 
 /** Every event the CV module emits. The UI only needs to listen to these. */
 export interface CvEventMap {
+  ownershipTransition: OwnershipTransition;
   /** Normalized [0,1] position over the displayed video stage. */
   cursor: Point;
   pinchStart: Point;

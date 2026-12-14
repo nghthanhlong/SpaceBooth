@@ -1,76 +1,47 @@
-import { DistanceEstimator, landmarkBox } from "./DistanceEstimator.js";
+import { landmarkBox } from "./DistanceEstimator.js";
+import { INPUT_QUALITY } from "./inputQualityConfig.js";
 
-export const ROI_CONFIG = { enabled: true, padding: 0.35, upscale: 1.75, fullFrameEvery: 10 };
-
-// Each model has its own canvas, detection cadence and per-track distance history.
 export class ROIProcessor {
-  constructor(calibration, windowSize, config = ROI_CONFIG) {
-    this.calibration = calibration;
-    this.windowSize = windowSize;
+  constructor(config = INPUT_QUALITY) {
     this.config = config;
-    this.history = new Map();
-    this.reset();
-  }
-
-  reset() {
-    this.history.clear();
     this.region = null;
-    this.passes = 0;
+    this.frames = 0;
   }
 
-  // Tracker outputs are mirrored. Convert their union back to camera coordinates.
-  observe(tracks) {
-    const fresh = new Set();
-    let left = 1, right = 0, top = 1, bottom = 0;
-    let hasFar = false;
-    let valid = true;
-    for (const track of tracks) {
-      if (track.stale) continue;
-      const box = landmarkBox(track.landmarks);
-      let estimator = this.history.get(track.id);
-      if (!estimator) {
-        estimator = new DistanceEstimator(this.calibration, this.windowSize);
-        this.history.set(track.id, estimator);
-      }
-      fresh.add(track.id);
-      track.relativeDistance = estimator.update(box);
-      if (!box) {
-        valid = false;
-        continue;
-      }
-      if (track.relativeDistance === "FAR") hasFar = true;
-      track.boxWidthRatio = box.right - box.left;
-      left = Math.min(left, 1 - box.right);
-      right = Math.max(right, 1 - box.left);
-      top = Math.min(top, box.top);
-      bottom = Math.max(bottom, box.bottom);
+  observe(faces, hands) {
+    const boxes = faces.filter(face => !face.stale).map(face => landmarkBox(face.landmarks)).filter(Boolean);
+    this.region = null;
+    if (!boxes.length) return;
+    // Include one face-height below the chin for shoulders and all visible hands,
+    // then pad the union on each side. Convert selfie x back to sensor x once.
+    const regions = boxes.map(box => ({ ...box, bottom: box.bottom + box.bottom - box.top }));
+    for (const hand of hands) {
+      const box = landmarkBox(hand.landmarks);
+      if (box) regions.push(box);
     }
-    for (const id of this.history.keys()) if (!fresh.has(id)) this.history.delete(id);
-    this.region = valid && hasFar && fresh.size === tracks.length ? { left, right, top, bottom } : null;
+    const left = 1 - Math.max(...regions.map(b => b.right));
+    const right = 1 - Math.min(...regions.map(b => b.left));
+    const top = Math.min(...regions.map(b => b.top));
+    const bottom = Math.max(...regions.map(b => b.bottom));
+    const dx = (right - left) * this.config.padding;
+    const dy = (bottom - top) * this.config.padding;
+    this.region = { left: Math.max(0, left - dx), right: Math.min(1, right + dx),
+      top: Math.max(0, top - dy), bottom: Math.min(1, bottom + dy) };
   }
 
   prepare(video) {
-    const region = this.region;
-    const w = video.videoWidth, h = video.videoHeight;
-    const scan = this.passes++ % this.config.fullFrameEvery === 0;
-    if (!this.config.enabled || scan || !region || !w || !h) return null;
-    const dx = (region.right - region.left) * this.config.padding;
-    const dy = (region.bottom - region.top) * this.config.padding;
-    const x = Math.max(0, Math.floor((region.left - dx) * w));
-    const y = Math.max(0, Math.floor((region.top - dy) * h));
-    const width = Math.min(w, Math.ceil((region.right + dx) * w)) - x;
-    const height = Math.min(h, Math.ceil((region.bottom + dy) * h)) - y;
-    // Never upload more pixels than a full camera frame.
-    const scale = Math.min(this.config.upscale, Math.sqrt(w * h / (width * height)));
-    if (scale <= 1 || typeof document === "undefined") return null;
+    const scan = this.frames++ % this.config.fullFrameEvery === 0;
+    if (scan || !this.region) return null;
+    const { videoWidth: w, videoHeight: h } = video;
+    const x = Math.floor(this.region.left * w), y = Math.floor(this.region.top * h);
+    const width = Math.ceil(this.region.right * w) - x, height = Math.ceil(this.region.bottom * h) - y;
+    if (!width || !height || (width === w && height === h)) return null;
     this.canvas ??= document.createElement("canvas");
-    const outWidth = Math.max(1, Math.floor(width * scale));
-    const outHeight = Math.max(1, Math.floor(height * scale));
-    if (this.canvas.width !== outWidth) this.canvas.width = outWidth;
-    if (this.canvas.height !== outHeight) this.canvas.height = outHeight;
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
     const ctx = this.canvas.getContext("2d", { alpha: false });
     if (!ctx) return null;
-    ctx.drawImage(video, x, y, width, height, 0, 0, outWidth, outHeight);
+    ctx.drawImage(video, x, y, width, height, 0, 0, width, height);
     return { image: this.canvas, x: x / w, y: y / h, width: width / w, height: height / h };
   }
 }

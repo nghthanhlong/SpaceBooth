@@ -57,7 +57,7 @@ Lưu ý:
 
 | Tham số | Mặc định | Ý nghĩa |
 |---|---|---|
-| `controller.dwellMs` | 1500 | Thời gian giữ bàn tay mở để nhận quyền điều khiển |
+| `controller.dwellMs` | 500 | Thời gian giữ bàn tay mở để nhận quyền điều khiển |
 | `controller.lostTimeoutMs` | 1500 | Mất tay quá thời gian này thì nhả quyền |
 | `controller.captureMinHands` | 2 | Số tay giơ chữ V cần có để chụp (hoặc chỉ cần controller giơ) |
 | `pinch.startRatio` / `releaseRatio` | 0.25 / 0.40 | Ngưỡng gắp và thả (hysteresis) |

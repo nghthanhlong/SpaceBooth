@@ -30,9 +30,9 @@ Run `npm run build` to type-check the CV module and build the frontend.
 
 ## Gesture activation
 
-Hold an open palm for 1.5 seconds to activate control initially. After activation,
+Hold an open palm for 500 ms to activate control initially. After activation,
 reacquiring control takes 200 ms until 30 seconds pass without seeing the
-controlling hand. A short disappearance retains the existing lock for 1.5 seconds.
+controlling hand. Committed ownership holds a missing hand/face for 200 ms, then releases control for fresh acquisition.
 Once that lock is released, anyone in the group can acquire control; the session
 does not identify individual people. Manual release or stopping the CV engine
 ends the interaction session. This session is separate from saved photo albums.
@@ -44,10 +44,10 @@ Timing is configurable with `dwellMs`, `reacquireDwellMs`, and
 
 Gesture stickers use a Pose Landmarker Lite model to associate the controlling
 hand's wrist with a body and that body's face. Keep your face, shoulders and
-wrist in the camera frame. A green outline marks the confirmed face. Point and
-hold over a sticker for 700 ms to apply it to that face; uncertain associations
-pause sticker selection without blocking other controls. The 200 ms warm
-acquisition time does not bypass face confirmation.
+wrist in the camera frame. Point and hold over a sticker for 500 ms to apply it
+to the committed face. Pending associations cannot start a sticker dwell; a
+brief continuity loss pauses an existing dwell, and release resets it. The
+200 ms warm acquisition time does not bypass face confirmation.
 
 Pose runs at most 10 times per second for up to four people. Confirmation needs
 three fresh observations spanning 200 ms; evidence expires after 350 ms. The
@@ -72,6 +72,64 @@ immediately. Frozen fallback transforms are displayed for at most 300 ms; snapsh
 also require fresh transforms and omit the live sticker pop animation. Face ID
 matching uses bounded short-term motion prediction and defers ambiguous detections
 without creating competing duplicate tracks.
+
+## Ownership A/B debug
+
+Commit-once-then-track is enabled by default through `COMMIT_TRACKING.enabled`
+and `EngineConfig.commitTracking`. The frontend query flag is independent of
+the older `ownership` stability flag. Reload the same booth URL with:
+
+| Mode | Query parameters |
+| --- | --- |
+| New architecture | `?commitTracking=true&ownership=true&debug=true&metrics=true` |
+| Legacy with old buffers | `?commitTracking=false&ownership=true&debug=true&metrics=true` |
+| Legacy without old buffers | `?commitTracking=false&ownership=false&debug=true&metrics=true` |
+
+When `commitTracking=true`, the legacy buffers are disabled regardless of
+`ownership`. Global face tracking covers the full camera with at least six faces,
+independently of the gesture zone. Stickers remain keyed by face track ID.
+The new resolver reserves hands using pose anatomy, filters entry candidates by
+face-zone membership, and uses a bounded face-only fallback for missing poses.
+Short evidence gaps preserve entry progress without counting missing samples.
+After commitment, local continuity keeps the selected hand/face stable.
+Pose inference is skipped for a lone committed hand unless the debug HUD is on.
+
+The new overlay shows gray unmatched faces, dashed orange pending faces with
+their limiting entry margin, solid green committed faces with lost-frame counts,
+and a dashed light-blue release flash for 350 ms. Small circles mark the previous
+valid wrist/face anchors actually used by the continuity check. Per-hand rows
+mark `[CONTROLLER]` separately from ownership state. Legacy mode retains its
+confirmed/stale/ambiguous palette and labels its pipeline explicitly.
+
+Entry margin is `100 * (competitorCost / winnerCost - 1)` among eligible
+wrist assignments (or fallback assignments). Outside faces never enter that
+margin. A single eligible face bypasses inter-face margin; anatomical conflicts
+and hands already reserved by another body still block assignment. An unopposed
+winner has `marginPercent: null, marginUnbounded: true`.
+The integrated booth enables the existing face zone from `visionDebug.activeZone`.
+Entry needs 70% face coverage; exit happens below 40%. Hands get 25% extra width
+on each side. The HUD draws both zones, anatomical chains, wrist visibility and
+presence, plus `IN_ZONE`, `OUT_ZONE (sticker_locked)` and `COOLDOWN` labels.
+See [camera tuning and acceptance checks](docs/active-zone-ownership.md).
+
+With `metrics=true`, browser console records under `[SpaceBooth ownership]`
+include `entry_started`, `committed` with margin, `released` with
+`continuity`/`active_zone`/`handoff`, and one `dwell_pause`/`dwell_resume` per actual pause.
+`sticker_applied` records the hand and face used for each placement. A cumulative
+summary every five seconds includes entry attempts, commits, entry/commit rate,
+release counts by reason, pause/resume counts, placements, processing time,
+FPS and target changes without a release. Legacy summaries count pending
+episodes followed by confirmation; they do not claim to measure continuity
+releases, which that architecture does not implement.
+
+Replay each mode with the same camera, lighting and quality flag: A steps left
+while B's right hand enters, B reaches near A after commitment, then A moves
+far away before B enters. Compare the summaries and inspect every placement's
+face ID against the intended person. `targetChangesWithoutRelease` is a review
+signal, not a measured wrong-person rate; that requires labeled replay or
+manual observation. Automated synthetic tests cover margin gating, exclusion,
+anchor/loss updates, release/re-entry, buffer isolation and the easy handoff.
+They do not establish live-camera accuracy or FPS.
 
 ## Test photo storage
 

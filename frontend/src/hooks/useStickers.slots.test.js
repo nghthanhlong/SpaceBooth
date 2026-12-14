@@ -160,4 +160,23 @@ describe("sticker slots", () => {
     expect(draw.translate).toHaveBeenLastCalledWith(raw.x, raw.y);
     expect(draw.drawImage.mock.lastCall[3]).toBe(raw.width);
   });
+  it("keeps outside-zone stickers on all four tracks while only the center person's sticker changes", async () => {
+    const hook = useStickers();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const faces = [0.12, 0.26, 0.88, 0.5].map((x, i) => ({ ...face(i + 1),
+      landmarks: face(i + 1).landmarks.map(p => ({ ...p, x: x + (p.x - 0.5) * 0.5 })) }));
+    for (const f of faces) expect(hook.autoSnapSticker("hat", faces, f.id).success).toBe(true);
+    const before = hook.getFaceStickers().filter(item => item.faceId !== 4);
+    hook.drawStickers(ctx, size, faces);
+    expect(hook.autoSnapSticker("bunnyEars", faces, 4)).toMatchObject({ action: "replaced", faceId: 4 });
+    const drawing = { ...ctx, drawImage: vi.fn() };
+    hook.drawStickers(drawing, size, faces);
+    expect(drawing.drawImage).toHaveBeenCalledTimes(4);
+    expect(hook.getFaceStickers().filter(item => item.faceId !== 4)).toEqual(before);
+    hook.drawStickers(ctx, size, faces.map(f => f.id === 1 ? { ...f, stale: true } : f));
+    expect(hook.getFaceStickers()).toContainEqual({ faceId: 1, id: "1:hat" });
+    hook.drawStickers(ctx, size, faces);
+    expect(hook.getFaceStickers()).toHaveLength(4);
+  });
+
 });

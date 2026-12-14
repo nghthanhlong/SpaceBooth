@@ -53,9 +53,17 @@ export default function useWebcam() {
         }
 
         video.srcObject = stream;
+        const track = stream.getVideoTracks()[0];
+        const disconnected = () => {
+          if (cancelled) return;
+          setStatus("error");
+          setError("Camera mất kết nối. Hãy kết nối lại và thử lại.");
+        };
+        track.addEventListener("ended", disconnected, { once: true });
         await video.play();
 
-        if (!cancelled) {
+        if (track.readyState === "ended") disconnected();
+        else if (!cancelled) {
           setStatus("ready");
         }
       } catch (cameraError) {

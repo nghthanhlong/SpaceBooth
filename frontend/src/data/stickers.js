@@ -72,3 +72,7 @@ export const STICKERS = [
   },
 ];
 export const FACE_STICKERS = [...FACE_EFFECTS, ...STICKERS];
+
+export function stickerName(id) {
+  return FACE_STICKERS.find(item => item.id === id)?.name ?? id;
+}

@@ -2,15 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CameraStage from "../components/camera/CameraStage";
 import StickerPicker, { PlacedStickerList } from "../components/stickers/StickerPicker";
 import { CvUiContext } from "../components/camera/CvUiContext";
+import { MetricsLogger } from "../core/debug/MetricsLogger";
 import useStickers from "../hooks/useStickers";
-import { confirmedStickerFace, faceAtPoint, faceBounds } from "../hooks/stickerTarget";
+import { INTERACTION, samplePointer, waitingForPointing } from "../hooks/boothInteraction";
+import { OWNERSHIP_STABILITY } from "spacebooth-cv";
+import { legacyOwnershipStability as stableOwnership, commitTracking, ownershipMetrics } from "../config/camera";
+import { resumeStickerDwell, stickerHold, legacyStickerHold, syncStickerDwell, cursorHold, confirmedStickerFace, faceAtPoint, faceBounds } from "../hooks/stickerTarget";
 import { drawStickerNametag } from "../utils/stickerNametag";
-import { FRAMES } from "../data/frames";
-import { FACE_STICKERS as STICKERS } from "../data/stickers";
+import AppHeader from "../components/layout/AppHeader";
+import { useToast } from "../hooks/useToast";
+import { Tabs } from "../components/layout/Controls";
+import { stickerName } from "../data/stickers";
 import "../styles/stickers.css";
 import { viewportPointer } from "../utils/viewportPointer";
 import BoothIcon from "../components/layout/BoothIcon";
-import "../styles/booth-icons.css";
 
 const PANELS = [
   { id: "guide", label: "Hướng dẫn" },
@@ -18,17 +23,19 @@ const PANELS = [
   { id: "placed", label: "Đã dán" },
 ];
 
-const DWELL_DURATION_MS = 700;
+const UI_DWELL_MS = 500;
+const UI_COOLDOWN_MS = 900;
 const MAX_STABLE_SPEED = 1.4; // px/ms threshold to prevent dwelling during fast hand swipes
 
 function stickerResultMessage(result, kind) {
-  const name = STICKERS.find((item) => item.id === kind)?.name ?? kind;
-  if (result.action === "unchanged") return `${name} đã có trên mặt #${result.faceId}.`;
+  const name = stickerName(kind);
+  if (result.action === "unchanged") return `Đã có sticker ${name}.`;
   const verb = result.action === "replaced" ? "Đã đổi sang" : "Đã dán";
-  return `${verb} ${name} trên mặt #${result.faceId}.`;
+  return `${verb} sticker ${name}.`;
 }
 
 export default function BoothPage() {
+  const [metricsLogger] = useState(() => new MetricsLogger());
   const [page, setPage] = useState(0);
   const [phase, setPhase] = useState("live");
   const captureWide = phase === "countdown" || phase === "capturing";
@@ -45,12 +52,12 @@ export default function BoothPage() {
 
   const [cameraStatus, setCameraStatus] = useState("loading");
   const [cvStatus, setCvStatus] = useState("waiting");
-  const [controlMessage, setControlMessage] = useState(
-    "Giữ bàn tay mở để nhận quyền điều khiển.",
-  );
-  const [stickerMessage, setStickerMessage] = useState("");
-  const [activeDwellKind, setActiveDwellKind] = useState(null);
-  const [selectedSnapKind, setSelectedSnapKind] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [toast, notify] = useToast();
+  const [control, setControl] = useState("Chưa nhận diện tay");
+  const [ownershipNotice, setOwnershipNotice] = useState("");
+  const wasLocked = useRef(false);
+  const lossSince = useRef(null);
   const [scrollState, setScrollState] = useState({
     canUp: false,
     canDown: false,
@@ -64,34 +71,34 @@ export default function BoothPage() {
   const latestFrameRef = useRef(null);
   const lastFrameAtRef = useRef(0);
   const hoveredButtonRef = useRef(null);
-  const messageRef = useRef("");
   const mouseFaceRef = useRef(null);
 
   // Real-time tracking refs for Dwell
+  const debugDwell = useRef({ state: "reset", ms: 0, duration: INTERACTION.dwellMs });
+  const stickerPointerRef = useRef(null);
   const dwellTargetRef = useRef(null);
+  const getStickerDwellFace = useCallback(() => dwellTargetRef.current?.kind ? dwellTargetRef.current.faceId : null, []);
   const dwellCooldownUntilRef = useRef(0);
+  const displayCursorRef = useRef(null);
   const lastPointRef = useRef(null);
   const lastPointTimeRef = useRef(0);
-  const snapFeedbackTimerRef = useRef(null);
+  const lastSpeedRef = useRef(0);
 
   const {
     ready: stickersReady,
     assetError,
     placements,
-    trackingState,
     autoSnapSticker,
     removeSticker,
     clearStickers,
     drawStickers,
     renderFaceEffects,
     getEffectNotice,
+    getFaceStickers,
     getTrackingStatus,
     validateSnapshotTransforms,
     getDebugInfo,
   } = useStickers();
-
-  const selectedFrame =
-    FRAMES.find((item) => item.id === "none") ?? FRAMES[0];
 
   const getStage = useCallback(
     () => cameraColumnRef.current?.querySelector(".camera-stage"),
@@ -103,68 +110,28 @@ export default function BoothPage() {
     [],
   );
 
-  /**
-   * Generous hit-testing: allows comfortable selection at ~1m distance.
-   */
-  const findButtonAt = useCallback((point) => {
-    if (!point || !interactionRef.current) return null;
-
-    // 1. Direct hit
-    const direct = document.elementFromPoint(point.x, point.y)?.closest("button");
-    if (
-      direct &&
-      !direct.disabled &&
-      direct.closest("[data-cv-selectable]") &&
-      interactionRef.current.contains(direct)
-    ) {
-      return direct;
-    }
-
-    // 2. Proximity hit test with 18px boundary expansion for ~1m interaction
-    const buttons = interactionRef.current.querySelectorAll(
-      "[data-cv-selectable] button:not(:disabled), button[data-cv-selectable]:not(:disabled)",
-    );
-    const HIT_MARGIN = 18;
-    let bestButton = null;
-    let minDistance = Infinity;
-
-    for (const btn of buttons) {
-      const rect = btn.getBoundingClientRect();
-      if (
-        point.x >= rect.left - HIT_MARGIN &&
-        point.x <= rect.right + HIT_MARGIN &&
-        point.y >= rect.top - HIT_MARGIN &&
-        point.y <= rect.bottom + HIT_MARGIN
-      ) {
-        const cx = (rect.left + rect.right) / 2;
-        const cy = (rect.top + rect.bottom) / 2;
-        const d = Math.hypot(point.x - cx, point.y - cy);
-        if (d < minDistance) {
-          minDistance = d;
-          bestButton = btn;
-        }
-      }
-    }
-
-    return bestButton;
+  // Use the same painted target as a mouse, including clipping and overlays.
+  const findButtonAt = useCallback(point => {
+    if (!point) return null;
+    const target = document.elementFromPoint(point.x, point.y)?.closest("button, a[href]");
+    if (!target || target.disabled || !target.closest("[data-cv-selectable]") ||
+        target.closest("[inert]") || !interactionRef.current?.contains(target)) return null;
+    return target;
   }, []);
 
   const resetDwell = useCallback(() => {
+    debugDwell.current.state = "reset";
+    debugDwell.current.ms = 0;
     if (dwellTargetRef.current?.button) {
       dwellTargetRef.current.button.style.setProperty("--dwell-progress", "0");
       dwellTargetRef.current.button.classList.remove("is-dwelling");
     }
     dwellTargetRef.current = null;
-    setActiveDwellKind(null);
+
     if (cursorRef.current) {
       cursorRef.current.classList.remove("is-dwelling");
     }
   }, []);
-
-  const resetInteraction = useCallback((message = "") => {
-    resetDwell();
-    if (message) setStickerMessage(message);
-  }, [resetDwell]);
 
   const reportStatus = useCallback((camera, cv) => {
     setCameraStatus(camera);
@@ -172,46 +139,74 @@ export default function BoothPage() {
   }, []);
 
   const reportFrame = useCallback(
-    (data) => {
+    (data, diagnostics) => {
+      const previousAt = lastFrameAtRef.current;
       latestFrameRef.current = data;
       if (!data.faces.some(face => face.id === mouseFaceRef.current && !face.stale)) mouseFaceRef.current = null;
-      lastFrameAtRef.current = performance.now();
+      const now = performance.now();
+      lastFrameAtRef.current = now;
+      const dwell = dwellTargetRef.current;
+      if (dwell?.button.dataset.review && (!data.cursor || data.controller.kind !== "locked" ||
+          !data.hands.some(hand => hand.id === data.controller.handId) ||
+          now - previousAt > INTERACTION.statusDebounce ||
+          findButtonAt(getPointerPosition(data.cursor)) !== dwell.button)) resetDwell();
+      const waiting = waitingForPointing(dwell, data, now);
+      if (commitTracking && dwell?.kind && !waiting && !syncStickerDwell(dwell, data, now)) resetDwell();
 
-      let message = "Giữ bàn tay mở để nhận quyền điều khiển.";
-
-      if (data.controller.kind === "arming") {
-        message = `Đang nhận quyền: ${Math.round(data.controller.progress * 100)}%`;
-      } else if (data.controller.kind === "locked") {
-        if (data.pointing) {
-          message = "Đang trỏ ngón tay — giữ yên 0.7s để tự động chọn.";
-        } else {
-          message = "Đã nhận quyền — giơ ngón trỏ để trỏ vào sticker.";
-        }
+      // Sample pointing once per camera frame, even if several arrive between paints.
+      // Preserve the last real sample while the existing tracking grace pauses a dwell.
+      const held = dwellTargetRef.current?.kind && (commitTracking
+        ? dwell.pausedAt != null
+        : stableOwnership && (!data.cursor || data.controllerTarget?.status === "pending" || waiting));
+      if (!held) {
+        const point = data.controller.kind === "locked" && data.pointing && data.cursor
+          ? getPointerPosition(data.cursor) : null;
+        const sample = samplePointer(stickerPointerRef.current, {
+          point, button: point ? findButtonAt(point) : null,
+          handId: data.controller.handId, faceId: data.controllerTarget?.faceId,
+          at: now, cooldownUntil: dwellCooldownUntilRef.current,
+        });
+        stickerPointerRef.current = sample;
+        if (dwellTargetRef.current?.kind && (!sample?.ready || sample.button !== dwell.button)) resetDwell();
       }
+      metricsLogger.onFrame(data, held ? null : stickerPointerRef.current, diagnostics, now);
 
-      if (data.controller.kind === "locked") {
-        message = confirmedStickerFace(data, performance.now()) !== null
-          ? "Sticker sẽ dán vào bạn. Trỏ và giữ 0,7 giây để chọn."
-          : data.controllerTarget?.status === "unavailable"
-            ? "Không tải được nhận diện cơ thể. Dùng chuột chọn mặt để dán sticker."
-            : "Chưa xác định được chủ tay. Hãy để camera thấy vai và cổ tay.";
-      }
-      if (messageRef.current !== message) {
-        messageRef.current = message;
-        setControlMessage(message);
+      const locked = data.controller.kind === "locked";
+      const tracked = locked && data.hands.some(hand => hand.id === data.controller.handId);
+      if (tracked) {
+        wasLocked.current = true;
+        lossSince.current = null;
+        setControl("Đang điều khiển");
+        setOwnershipNotice(confirmedStickerFace(data, now) != null ? "" :
+          data.controllerTarget?.status === "unavailable"
+            ? "Không nhận diện được cơ thể. Dùng chuột chọn mặt để dán sticker."
+            : "Để camera thấy rõ mặt, vai và cổ tay để dán sticker.");
+      } else {
+        lossSince.current ??= now;
+        if (now - lossSince.current < INTERACTION.statusDebounce) return;
+        const arming = data.controller.kind === "arming";
+        setControl(arming ? "Đang nhận quyền" : wasLocked.current ? "Mất quyền điều khiển" :
+          data.hands.length ? "Chưa giành quyền điều khiển" : "Chưa nhận diện tay");
+        setOwnershipNotice(arming ? "Tiếp tục giữ bàn tay mở." :
+          wasLocked.current ? "Mất quyền điều khiển. Giữ bàn tay mở để nhận lại quyền." : "");
       }
     },
-    [],
+    [findButtonAt, getPointerPosition, metricsLogger, resetDwell],
   );
 
   const resetCv = useCallback(() => {
     latestFrameRef.current = null;
+    delete debugDwell.current.lastSnap;
     mouseFaceRef.current = null;
     lastFrameAtRef.current = 0;
-    messageRef.current = "";
-    setControlMessage("Giữ bàn tay mở để nhận quyền điều khiển.");
+    wasLocked.current = false;
+    lossSince.current = null;
+    setControl("Chưa nhận diện tay");
+    setOwnershipNotice("");
     resetDwell();
 
+    displayCursorRef.current = null;
+    stickerPointerRef.current = null;
     if (cursorRef.current) cursorRef.current.hidden = true;
     hoveredButtonRef.current?.classList.remove("cv-hover");
     hoveredButtonRef.current = null;
@@ -270,44 +265,38 @@ export default function BoothPage() {
       const activeFaces = faces.filter(face => !face.stale);
       const faceId = activeFaces.length === 1 ? activeFaces[0].id : mouseFaceRef.current;
       if (faceId == null || performance.now() - lastFrameAtRef.current > 350) {
-        setStickerMessage("Bấm chọn một khuôn mặt trong camera trước khi chọn sticker.");
+        notify("Bấm chọn một khuôn mặt trong camera trước khi chọn sticker.");
         return;
       }
       const result = autoSnapSticker(kind, faces, faceId, stage);
       if (result.success) {
-        setStickerMessage(stickerResultMessage(result, kind));
-        setSelectedSnapKind(kind);
-        window.clearTimeout(snapFeedbackTimerRef.current);
-        snapFeedbackTimerRef.current = window.setTimeout(() => {
-          setSelectedSnapKind(null);
-        }, 1500);
+        metricsLogger.logEvent("STICKER_SELECTED", { stickerId: kind, cursorSpeed: null });
+        notify(stickerResultMessage(result, kind));
+
       } else {
-        setStickerMessage(
+        notify(
           "Không tìm thấy khuôn mặt phù hợp. Hãy đứng trước camera.",
         );
       }
     },
-    [autoSnapSticker, getStage],
+    [autoSnapSticker, getStage, metricsLogger, notify],
   );
 
-  useEffect(() => {
-    return () => {
-      window.clearTimeout(snapFeedbackTimerRef.current);
-    };
-  }, []);
-
-  /**
-   * Main interaction loop:
-   * Pointing Detection -> Stable Velocity Check -> 700ms Dwell Progress -> Smart Snap-to-Face.
-   */
+  // Paint the ring between camera frames. Only a fresh sample can confirm a sticker.
   useEffect(() => {
     let animationId;
+    let activatedBounds = null;
+    let openedPhoto = null;
 
     function draw() {
       const data = latestFrameRef.current;
       const now = performance.now();
       const fresh = now - lastFrameAtRef.current <= 500;
 
+      if (data && !fresh && wasLocked.current) {
+        setControl("Mất quyền điều khiển");
+        setOwnershipNotice("Giữ bàn tay mở trước camera để nhận lại quyền.");
+      }
       const isLocked = fresh && data?.controller.kind === "locked";
       const isPointing = isLocked && Boolean(data?.pointing);
 
@@ -315,18 +304,36 @@ export default function BoothPage() {
         isLocked && data?.cursor ? getPointerPosition(data.cursor) : null;
 
       // Update cursor position & visual styling
-      if (cursorRef.current) {
-        cursorRef.current.hidden = !point;
-
+      let displayPoint = point;
+      if (stableOwnership) {
+        const previous = displayCursorRef.current;
         if (point) {
-          cursorRef.current.style.left = `${point.x}px`;
-          cursorRef.current.style.top = `${point.y}px`;
+          displayCursorRef.current = { point, handId: data.controller.handId, seen: lastFrameAtRef.current };
+        } else if (isLocked && previous?.handId === data.controller.handId &&
+            now - previous.seen <= OWNERSHIP_STABILITY.cursorHoldMs) {
+          displayPoint = previous.point;
+        } else displayCursorRef.current = null;
+      }
+      const sample = stickerPointerRef.current;
+      if (cursorRef.current) {
+        // A brief CV gap can leave the displayed cursor visible throughout.
+        if (point && cursorRef.current.hidden) {
+          metricsLogger.onCursorSpawn(data.cursor, sample?.at === lastFrameAtRef.current && sample.blockedUntilExit);
+        }
+        cursorRef.current.hidden = !displayPoint;
+        if (displayPoint) {
+          cursorRef.current.style.left = `${displayPoint.x}px`;
+          cursorRef.current.style.top = `${displayPoint.y}px`;
           cursorRef.current.classList.toggle("is-pointing", isPointing);
         }
       }
 
-      // Hit test target button
-      const button = point ? findButtonAt(point) : null;
+      // Hit test target button using held cursor position when stableOwnership bridges a brief drop
+      const button = findButtonAt(displayPoint);
+      if (point && activatedBounds && (point.x < activatedBounds.left || point.x >= activatedBounds.right ||
+          point.y < activatedBounds.top || point.y >= activatedBounds.bottom)) activatedBounds = null;
+      if (point && openedPhoto && interactionRef.current?.querySelector(".gallery-row") &&
+          button?.dataset.review !== openedPhoto) openedPhoto = null;
 
       // Update button hover highlight
       if (button !== hoveredButtonRef.current) {
@@ -336,32 +343,52 @@ export default function BoothPage() {
       }
 
       // Check velocity / speed stability
+      const sampleTime = stableOwnership ? lastFrameAtRef.current : now;
       let speed = 0;
-      if (point && lastPointRef.current) {
+      if (point && lastPointRef.current && sampleTime === lastPointTimeRef.current) {
+        speed = lastSpeedRef.current;
+      } else if (point && lastPointRef.current) {
         const distMoved = Math.hypot(
           point.x - lastPointRef.current.x,
           point.y - lastPointRef.current.y,
         );
-        const dt = Math.max(1, now - lastPointTimeRef.current);
+        const dt = Math.max(1, sampleTime - lastPointTimeRef.current);
         speed = distMoved / dt;
       }
       if (point) {
         lastPointRef.current = point;
-        lastPointTimeRef.current = now;
+        lastPointTimeRef.current = sampleTime;
+        lastSpeedRef.current = speed;
       } else {
         lastPointRef.current = null;
       }
 
       // Dwell interaction processing
       const inCooldown = now < dwellCooldownUntilRef.current;
+      const sticker = button?.dataset.stickerKind;
+      const duration = (sticker || dwellTargetRef.current?.kind) ? INTERACTION.dwellMs :
+        Number(button?.dataset.dwellMs) || UI_DWELL_MS;
+      debugDwell.current.duration = duration;
       const canDwell =
         isLocked &&
+        Boolean(point) &&
         button &&
-        !inCooldown &&
-        (!button.dataset.stickerKind || confirmedStickerFace(data, now) !== null) &&
-        (isPointing || speed < 0.6); // Pointing gesture or steady hover
+        !inCooldown && !activatedBounds &&
+        (!button.dataset.review || (button.dataset.review !== openedPhoto &&
+          data.hands.some(hand => hand.id === data.controller.handId) &&
+          now - lastFrameAtRef.current <= INTERACTION.statusDebounce)) &&
+        (sticker
+          ? isPointing && sample?.ready && sample.button === button && confirmedStickerFace(data, now) !== null
+          : isPointing || speed < 0.6);
 
-      if (canDwell) {
+      debugDwell.current.state = inCooldown ? "paused" : "reset";
+      debugDwell.current.ms = 0;
+      if (isLocked && !inCooldown && (waitingForPointing(dwellTargetRef.current, data, now) ||
+          (commitTracking && stickerHold(dwellTargetRef.current, data, now)))) {
+        const dwell = dwellTargetRef.current;
+        debugDwell.current.state = "paused";
+        debugDwell.current.ms = Math.min(duration, Math.max(0, Math.round(dwell.pausedAt - dwell.startTime)));
+      } else if (canDwell) {
         const targetFaceId = confirmedStickerFace(data, now);
         const handId = data.controller.handId;
         const isSameTarget = dwellTargetRef.current?.button === button &&
@@ -377,40 +404,48 @@ export default function BoothPage() {
           dwellTargetRef.current = {
             button,
             kind: button.dataset.stickerKind || null,
-            startTime: now,
+            startTime: sticker ? sample.since + INTERACTION.settleDelay : now,
+            lastActiveAt: now,
+            onTransition: ownershipMetrics?.event,
             handId,
             faceId: targetFaceId,
           };
-
-          if (button.dataset.stickerKind) {
-            setActiveDwellKind(button.dataset.stickerKind);
-          }
         }
 
         const dwell = dwellTargetRef.current;
         if (dwell) {
+          resumeStickerDwell(dwell, now);
           // If moving too quickly, pause/reset dwell progress
-          if (speed > MAX_STABLE_SPEED) {
+          const swiping = !dwell.kind && speed > MAX_STABLE_SPEED;
+          if (swiping) {
             dwell.startTime = now;
           }
 
+          dwell.lastActiveAt = now;
           const elapsed = now - dwell.startTime;
-          const progress = Math.min(1, elapsed / DWELL_DURATION_MS);
+          const progress = Math.min(1, elapsed / duration);
+
+          debugDwell.current.state = swiping ? "reset" : "counting";
+          debugDwell.current.ms = Math.round(progress * duration);
 
           // Update progress ring directly on DOM for 60fps performance
           button.style.setProperty("--dwell-progress", progress.toFixed(3));
           button.classList.toggle("is-dwelling", progress > 0.05);
           cursorRef.current?.classList.toggle("is-dwelling", progress > 0.05);
 
-          // Dwell completed: 700ms held!
-          if (progress >= 1) {
+          if (progress >= 1 && (!button.dataset.review || lastFrameAtRef.current - dwell.startTime >= duration)
+              && (!dwell.kind || sample.at - dwell.startTime >= duration)) {
             button.style.setProperty("--dwell-progress", "0");
             button.classList.remove("is-dwelling");
             cursorRef.current?.classList.remove("is-dwelling");
 
-            dwellCooldownUntilRef.current = now + 900;
+            activatedBounds = button.getBoundingClientRect();
+            if (button.dataset.review) openedPhoto = button.dataset.review;
+            button.classList.add("cv-pressed");
+            window.setTimeout(() => button.classList.remove("cv-pressed"), 160);
+            dwellCooldownUntilRef.current = now + (dwell.kind ? INTERACTION.postSelectCooldown : UI_COOLDOWN_MS);
             dwellTargetRef.current = null;
-            setActiveDwellKind(null);
+
 
             if (dwell.kind) {
               // Smart Snap-to-Face!
@@ -425,28 +460,44 @@ export default function BoothPage() {
               const result = autoSnapSticker(dwell.kind, faces, faceId, stage);
 
               if (result.success) {
-                setStickerMessage(stickerResultMessage(result, dwell.kind));
-                setSelectedSnapKind(dwell.kind);
+                metricsLogger.logEvent("STICKER_SELECTED", { stickerId: dwell.kind, cursorSpeed: sample.speed });
+                ownershipMetrics?.event({ type: "sticker_applied", at: now, handId: dwell.handId, faceId, sticker: dwell.kind });
+                debugDwell.current.lastSnap = { handId: dwell.handId, faceId };
+                notify(stickerResultMessage(result, dwell.kind));
 
-                window.clearTimeout(snapFeedbackTimerRef.current);
-                snapFeedbackTimerRef.current = window.setTimeout(() => {
-                  setSelectedSnapKind(null);
-                }, 1500);
               } else {
-                setStickerMessage(
+                notify(
                   "Không tìm thấy khuôn mặt phù hợp. Hãy đứng trước camera.",
                 );
               }
             } else {
-              // Regular UI button dwell activation
-              button.click();
+              // Manual placement needs the cursor coordinates that .click() omits.
+              if (button.hasAttribute("data-placement")) {
+                button.dispatchEvent(new MouseEvent("click", {
+                  bubbles: true, detail: 1, clientX: point.x, clientY: point.y,
+                }));
+              } else {
+                button.click();
+              }
             }
           }
         }
+      } else if (stableOwnership && isLocked && !inCooldown && speed <= MAX_STABLE_SPEED &&
+          (isPointing || speed < 0.6) &&
+          ((!point && cursorHold(dwellTargetRef.current, button, data.controller.handId,
+              displayCursorRef.current?.seen, now, OWNERSHIP_STABILITY.cursorHoldMs, true)) ||
+            legacyStickerHold(dwellTargetRef.current, button, data, now, OWNERSHIP_STABILITY.holdMs))) {
+        const dwell = dwellTargetRef.current;
+        debugDwell.current.state = "paused";
+        debugDwell.current.ms = Math.min(duration, Math.round(dwell.pausedAt - dwell.startTime));
       } else {
         // Not dwelling on any button
         if (dwellTargetRef.current) {
           resetDwell();
+        }
+        if (isLocked && data.controllerTarget?.status !== "unavailable" &&
+            confirmedStickerFace(data, now) === null) {
+          debugDwell.current.state = "confirming";
         }
       }
 
@@ -465,6 +516,8 @@ export default function BoothPage() {
     findButtonAt,
     getPointerPosition,
     getStage,
+    metricsLogger,
+    notify,
     resetDwell,
   ]);
 
@@ -476,7 +529,7 @@ export default function BoothPage() {
     if (!rect?.width || !rect?.height || performance.now() - lastFrameAtRef.current > 350) return;
     const canvas = stage.querySelector(".camera-layer");
     if (!canvas?.width || !canvas.height) return;
-    // Undo the centered object-fit: cover crop before testing a mouse click.
+    // Map clicks back through the same centered crop as the camera and AR layers.
     const scale = Math.max(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
     const width = canvas.width * scale;
     const height = canvas.height * scale;
@@ -484,10 +537,10 @@ export default function BoothPage() {
       x: (event.clientX - rect.left - stage.clientLeft + (width - stage.clientWidth) / 2) / width,
       y: (event.clientY - rect.top - stage.clientTop + (height - stage.clientHeight) / 2) / height,
     });
-    setStickerMessage(mouseFaceRef.current === null
+    notify(mouseFaceRef.current === null
       ? "Bấm vào một khuôn mặt rõ ràng để chọn."
       : "Đã chọn mặt. Bấm sticker để dán.");
-  }, [getStage]);
+  }, [getStage, notify]);
 
   const drawFaceTarget = useCallback((ctx, size, data) => {
     const now = performance.now();
@@ -497,8 +550,8 @@ export default function BoothPage() {
     if (mouseFace && mouseFace.id !== gestureFace) {
       const box = faceBounds(mouseFace);
       ctx.save();
-      ctx.strokeStyle = "#22d3ee";
-      ctx.fillStyle = "#22d3ee";
+      ctx.strokeStyle = "#ff966f";
+      ctx.fillStyle = "#ff966f";
       ctx.lineWidth = 4;
       ctx.font = "18px sans-serif";
       ctx.strokeRect(box.left * size.width, box.top * size.height,
@@ -512,13 +565,18 @@ export default function BoothPage() {
 
   const cvBridge = useMemo(
     () => ({
+      metricsLogger,
+      debugDwell,
       reportFrame,
       reportStatus,
       resetCv,
-      resetInteraction,
+      resetInteraction: resetDwell,
+      notify,
       drawStickers,
       renderFaceEffects,
       getEffectNotice,
+      getFaceStickers,
+      getStickerDwellFace,
       drawFaceTarget,
       clearStickers,
       reportPhotos,
@@ -527,13 +585,17 @@ export default function BoothPage() {
       getDebugInfo,
     }),
     [
+      metricsLogger,
       reportFrame,
       reportStatus,
       resetCv,
-      resetInteraction,
+      resetDwell,
+      notify,
       drawStickers,
       renderFaceEffects,
       getEffectNotice,
+      getFaceStickers,
+      getStickerDwellFace,
       drawFaceTarget,
       clearStickers,
       reportPhotos,
@@ -543,24 +605,14 @@ export default function BoothPage() {
     ],
   );
 
-  const ready = cameraStatus === "ready" && cvStatus === "ready";
-
-  const statusLabel =
-    cameraStatus !== "ready"
-      ? cameraStatus === "error"
-        ? "Camera cần kiểm tra"
-        : "Đang mở camera"
-      : cvStatus === "ready"
-        ? "Camera và nhận diện sẵn sàng"
-        : cvStatus === "error"
-          ? "Nhận diện cần kiểm tra"
-          : "Đang tải nhận diện";
-
+  const reviewOpen = phase === "review" || phase === "qr";
+  const stage = phase === "qr" ? 4 : phase === "review" ? (editing ? 3 : 2) : 1;
+  const openGallery = () => galleryActionRef.current?.();
   const recentPhotosPanel = (
     <section className="photo-panel">
       <div className="photo-panel-heading">
-        <h2>Ảnh vừa chụp</h2>
-        <span>{recentPhotos.length}/5</span>
+        <h2>Ảnh vừa chụp · {recentPhotos.length}/5</h2>
+        {recentPhotos.length === 5 && <strong>Đã đủ 5 ảnh</strong>}
       </div>
 
       {recentPhotos.length > 0 ? (
@@ -568,7 +620,7 @@ export default function BoothPage() {
           type="button"
           className="recent-photo-button"
           disabled={galleryBusy}
-          onClick={() => galleryActionRef.current?.()}
+          onClick={openGallery}
           aria-label={`Xem ${recentPhotos.length} ảnh vừa chụp`}
           data-cv-selectable
         >
@@ -577,73 +629,37 @@ export default function BoothPage() {
               <img key={photo.id ?? photo.previewUrl} src={photo.previewUrl} alt={`Ảnh vừa chụp ${index + 1}`} />
             ))}
           </span>
-          <span className="recent-photo-open" aria-hidden="true">
-            <BoothIcon direction="right" />
-          </span>
         </button>
       ) : (
         <p className="recent-photo-empty">
-          Chưa có ảnh trong lượt này.
+          Giữ bàn tay mở để nhận quyền điều khiển. Giơ chữ V để chụp ảnh.
         </p>
       )}
     </section>
   );
 
-  const interactionMessage = ready
-            ? stickerMessage ||
-              (placements.length > 0 && trackingState === "TEMPORARY_HOLD"
-                ? "Đang giữ vị trí sticker..."
-                : placements.length > 0 && trackingState === "TRACKING_LOST"
-                  ? "Không nhận diện được khuôn mặt. Hãy nhìn về phía camera."
-                  : controlMessage)
-            : "Có thể dùng chuột để chọn công cụ.";
-
   return (
     <CvUiContext.Provider value={cvBridge}>
       <main className="app-shell">
-        <header className="app-header">
-          <div className="brand">
-            <h1>SpaceBooth</h1>
-            <span>Chụp ảnh không chạm</span>
-          </div>
-          <p className={`system-status ${ready ? "is-ready" : ""}`}>
-            <span className="status-dot" aria-hidden="true" />
-            {statusLabel}
-          </p>
-        </header>
-
-        <div ref={interactionRef} className={`booth-layout${captureWide ? " booth-layout--wide" : ""}`}>
+        <AppHeader stage={stage} camera={cameraStatus} cv={cvStatus} control={control} />
+        <div ref={interactionRef} data-review-open={reviewOpen ? "" : undefined} className={`booth-layout${captureWide ? " booth-layout--wide" : ""}`}>
           <div ref={cameraColumnRef} className="camera-column" onPointerDown={selectMouseFace}>
             <CameraStage
               onPhaseChange={setPhase}
-              frame={selectedFrame}
-              interactionMessage={interactionMessage}
+              onEditing={setEditing}
+              warning={ownershipNotice}
+              recovery={cameraStatus === "ready" && control === "Mất quyền điều khiển"}
+              toast={toast}
               recentPhotosPanel={recentPhotosPanel}
             />
           </div>
 
           <aside className="booth-sidebar" inert={captureWide}>
             {!captureWide && <section className="control-panel" aria-label="Bảng công cụ">
-              <nav
-                className="panel-switcher"
-                aria-label="Công cụ chụp ảnh"
-                data-cv-selectable
-              >
-                {PANELS.map((panel) => (
-                  <button
-                    key={panel.id}
-                    type="button"
-                    className="panel-button"
-                    aria-pressed={activePanel === panel.id}
-                    onClick={() => {
-                      resetDwell();
-                      setActivePanel(panel.id);
-                    }}
-                  >
-                    {panel.id === "placed" ? `Đã dán (${placements.length})` : panel.label}
-                  </button>
-                ))}
-              </nav>
+              <Tabs label="Công cụ chụp ảnh" value={activePanel}
+                options={PANELS.map(panel => panel.id === "placed" ?
+                  { ...panel, label: `Đã dán (${placements.length})` } : panel)}
+                onChange={id => { resetDwell(); setActivePanel(id); }} />
 
               <div
                 ref={panelScrollRef}
@@ -662,7 +678,7 @@ export default function BoothPage() {
                       <ol className="instructions">
                         <li>Giữ bàn tay mở để nhận quyền điều khiển.</li>
                         <li>Giơ ngón trỏ để trỏ vào sticker hoặc nút.</li>
-                        <li>Giữ yên ngón trỏ trong 0.7s để chọn.</li>
+                        <li>Giữ yên ngón trỏ trong 0,5 giây để chọn.</li>
                         <li>Sticker tự động dán lên khuôn mặt của bạn!</li>
                         <li>Giơ chữ V để đếm ngược chụp ảnh.</li>
                       </ol>
@@ -673,16 +689,14 @@ export default function BoothPage() {
                     <StickerPicker
                       ready={stickersReady}
                       error={assetError}
-                      activeKind={activeDwellKind}
                       page={page}
                       onPageChange={setPage}
                       placements={placements}
-                      selectedKind={selectedSnapKind}
                       onPick={handleStickerPick}
                     />
                   )}
                   {activePanel === "placed" && (
-                    <PlacedStickerList placements={placements} onRemove={removeSticker} />
+                    <PlacedStickerList placements={placements} onRemove={id => { removeSticker(id); notify("Đã xóa sticker."); }} />
                   )}
                 </div>
               </div>
@@ -691,32 +705,36 @@ export default function BoothPage() {
                 {activePanel === "placed" && (
                   <button
                     type="button"
-                    className="clear-stickers-button panel-clear-stickers"
-                    onClick={clearStickers}
+                    className="danger"
+                    onClick={() => { clearStickers(); notify("Đã xóa tất cả sticker."); }}
                     disabled={placements.length === 0}
                   >
                     Xóa tất cả
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="scroll-button"
-                  aria-label="Cuộn lên"
-                  disabled={!scrollState.canUp}
-                  onClick={() => scrollPanel(-1)}
-                >
-                  <BoothIcon direction="up" />
-                </button>
-                <button
-                  type="button"
-                  className="scroll-button"
-                  aria-label="Cuộn xuống"
-                  disabled={!scrollState.canDown}
-                  onClick={() => scrollPanel(1)}
-                >
-                  <BoothIcon direction="down" />
-                </button>
+                {(scrollState.canUp || scrollState.canDown) && <>
+                  <button
+                    type="button"
+                    className="scroll-button"
+                    aria-label="Cuộn lên"
+                    disabled={!scrollState.canUp}
+                    onClick={() => scrollPanel(-1)}
+                  >
+                    <BoothIcon direction="up" />
+                  </button>
+                  <button
+                    type="button"
+                    className="scroll-button"
+                    aria-label="Cuộn xuống"
+                    disabled={!scrollState.canDown}
+                    onClick={() => scrollPanel(1)}
+                  >
+                    <BoothIcon direction="down" />
+                  </button>
+                </>}
               </div>}
+              <button className="primary-button" type="button" data-cv-selectable
+                disabled={galleryBusy || !recentPhotos.length} onClick={openGallery}>Tiếp tục →</button>
             </section>}
           </aside>
         </div>
