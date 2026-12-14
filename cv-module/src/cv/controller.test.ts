@@ -122,12 +122,12 @@ describe("ControllerLock", () => {
       for (const id of [2, 3, 4]) {
         lock.update([], lastSeen + 1501);
         lock.update([mockHand(id)], lastSeen + 1600);
-        expect(lock.update([mockHand(id)], lastSeen + 1799).controller).toBeNull();
-        const result = lock.update([mockHand(id)], lastSeen + 1800);
+        expect(lock.update([mockHand(id)], lastSeen + 1999).controller).toBeNull();
+        const result = lock.update([mockHand(id)], lastSeen + 2000);
         expect(result.controller?.id).toBe(id);
         expect(result.events.filter(e => e.type === "activate")).toHaveLength(1);
-        expect(lock.update([mockHand(id)], lastSeen + 1801).events.some(e => e.type === "activate")).toBe(false);
-        lastSeen += 1801;
+        expect(lock.update([mockHand(id)], lastSeen + 2001).events.some(e => e.type === "activate")).toBe(false);
+        lastSeen += 2001;
       }
     });
 
@@ -166,7 +166,7 @@ describe("ControllerLock", () => {
       lock.update([mockHand(1, "Pointing_Up")], 31000);
       lock.update([], 32501);
       lock.update([mockHand(2)], 60000);
-      expect(lock.update([mockHand(2)], 60200).controller?.id).toBe(2);
+      expect(lock.update([mockHand(2)], 60400).controller?.id).toBe(2);
     });
 
     it.each(["locked", "idle", "arming"])("manual release clears the session from %s", (state) => {
@@ -214,12 +214,27 @@ describe("ControllerLock", () => {
       expect(lock.update([mockHand(2)], 3700).controller?.id).toBe(2);
     });
 
-    it("keeps an active countdown after the controller lowers their hand", () => {
+    it("counts down for 8 seconds even after the controller lowers their hand", () => {
       activate();
       lock.update([mockHand(1, "Victory")], 1600);
-      expect(lock.update([mockHand(1, "Victory")], 2200).events.some(e => e.type === "countdownStart")).toBe(true);
-      lock.update([], 3701);
-      expect(lock.update([], 7200).events.some(e => e.type === "capture")).toBe(true);
+      expect(lock.update([mockHand(1, "Victory")], 2399).events.some(e => e.type === "countdownStart")).toBe(false);
+      const start = lock.update([mockHand(1, "Victory")], 2400);
+      expect(start.events).toContainEqual({ type: "countdownStart", payload: { durationMs: 8000, victoryHands: 1 } });
+      expect(start.events).toContainEqual({ type: "countdown", payload: { secondsLeft: 8 } });
+      lock.update([], 3901);
+      expect(lock.update([], 10399).events.some(e => e.type === "capture")).toBe(false);
+      expect(lock.update([], 10400).events.some(e => e.type === "capture")).toBe(true);
+    });
+
+    it("uses the configured reacquisition time in warm mode unless overridden", () => {
+      const engine = new CvEngine({} as HTMLVideoElement, {
+        controller: { ...DEFAULT_CONTROLLER, reacquireDwellMs: 450 },
+      });
+      const controller = (engine as unknown as { controller: ControllerLock }).controller;
+      engine.setControllerMode("warm");
+      expect(controller.getAcquireOptions().requiredHoldMs).toBe(450);
+      engine.setControllerMode("warm", { requiredHoldMs: 100 });
+      expect(controller.getAcquireOptions().requiredHoldMs).toBe(100);
     });
 
     it("engine stop resets automatic acquisition to cold", () => {

@@ -43,7 +43,7 @@ export function PlacedStickerList({ placements, onRemove }) {
       {placements.map(item => (
         <div className="placed-sticker-row" key={item.id}>
           <span>{stickerName(item.kind)} · Mặt {item.faceId}</span>
-          <button type="button" className="danger" onClick={() => onRemove(item.id)}
+          <button type="button" className="danger" data-dwell-ms={1300} onClick={() => onRemove(item.id)}
             aria-label={`Xóa ${stickerName(item.kind)} khỏi mặt ${item.faceId}`}>Xóa</button>
         </div>
       ))}

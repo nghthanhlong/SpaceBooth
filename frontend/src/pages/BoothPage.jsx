@@ -5,7 +5,7 @@ import { CvUiContext } from "../components/camera/CvUiContext";
 import { MetricsLogger } from "../core/debug/MetricsLogger";
 import useStickers from "../hooks/useStickers";
 import { INTERACTION, samplePointer, waitingForPointing } from "../hooks/boothInteraction";
-import { OWNERSHIP_STABILITY } from "spacebooth-cv";
+import { DEFAULT_ENGINE, OWNERSHIP_STABILITY } from "spacebooth-cv";
 import { legacyOwnershipStability as stableOwnership, commitTracking, ownershipMetrics } from "../config/camera";
 import { resumeStickerDwell, stickerHold, legacyStickerHold, syncStickerDwell, cursorHold, confirmedStickerFace, faceAtPoint, faceBounds } from "../hooks/stickerTarget";
 import { drawStickerNametag } from "../utils/stickerNametag";
@@ -23,7 +23,7 @@ const PANELS = [
   { id: "placed", label: "Đã dán" },
 ];
 
-const UI_DWELL_MS = 500;
+const UI_DWELL_MS = 600;
 const UI_COOLDOWN_MS = 900;
 const MAX_STABLE_SPEED = 1.4; // px/ms threshold to prevent dwelling during fast hand swipes
 
@@ -79,6 +79,7 @@ export default function BoothPage() {
   const dwellTargetRef = useRef(null);
   const getStickerDwellFace = useCallback(() => dwellTargetRef.current?.kind ? dwellTargetRef.current.faceId : null, []);
   const dwellCooldownUntilRef = useRef(0);
+  const uiPointRef = useRef(null);
   const displayCursorRef = useRef(null);
   const lastPointRef = useRef(null);
   const lastPointTimeRef = useRef(0);
@@ -102,11 +103,6 @@ export default function BoothPage() {
 
   const getStage = useCallback(
     () => cameraColumnRef.current?.querySelector(".camera-stage"),
-    [],
-  );
-
-  const getPointerPosition = useCallback(
-    point => viewportPointer(point, window.innerWidth, window.innerHeight),
     [],
   );
 
@@ -141,15 +137,26 @@ export default function BoothPage() {
   const reportFrame = useCallback(
     (data, diagnostics) => {
       const previousAt = lastFrameAtRef.current;
+      const previousHandId = latestFrameRef.current?.controller.handId;
       latestFrameRef.current = data;
       if (!data.faces.some(face => face.id === mouseFaceRef.current && !face.stale)) mouseFaceRef.current = null;
       const now = performance.now();
       lastFrameAtRef.current = now;
+      // Damp once per camera frame so painting and all hit tests share one UI point.
+      const locked = data.controller.kind === "locked";
+      const previous = uiPointRef.current;
+      const hover = hoveredButtonRef.current;
+      const damp = locked && previous && hover && previousHandId === data.controller.handId &&
+        now - previousAt <= INTERACTION.statusDebounce && findButtonAt(previous) === hover;
+      const uiPoint = locked
+        ? viewportPointer(data.cursor, window.innerWidth, window.innerHeight, damp ? previous : null)
+        : null;
+      uiPointRef.current = uiPoint;
       const dwell = dwellTargetRef.current;
-      if (dwell?.button.dataset.review && (!data.cursor || data.controller.kind !== "locked" ||
+      if (dwell?.button.dataset.review && (!uiPoint ||
           !data.hands.some(hand => hand.id === data.controller.handId) ||
           now - previousAt > INTERACTION.statusDebounce ||
-          findButtonAt(getPointerPosition(data.cursor)) !== dwell.button)) resetDwell();
+          findButtonAt(uiPoint) !== dwell.button)) resetDwell();
       const waiting = waitingForPointing(dwell, data, now);
       if (commitTracking && dwell?.kind && !waiting && !syncStickerDwell(dwell, data, now)) resetDwell();
 
@@ -159,8 +166,7 @@ export default function BoothPage() {
         ? dwell.pausedAt != null
         : stableOwnership && (!data.cursor || data.controllerTarget?.status === "pending" || waiting));
       if (!held) {
-        const point = data.controller.kind === "locked" && data.pointing && data.cursor
-          ? getPointerPosition(data.cursor) : null;
+        const point = data.pointing ? uiPoint : null;
         const sample = samplePointer(stickerPointerRef.current, {
           point, button: point ? findButtonAt(point) : null,
           handId: data.controller.handId, faceId: data.controllerTarget?.faceId,
@@ -171,7 +177,6 @@ export default function BoothPage() {
       }
       metricsLogger.onFrame(data, held ? null : stickerPointerRef.current, diagnostics, now);
 
-      const locked = data.controller.kind === "locked";
       const tracked = locked && data.hands.some(hand => hand.id === data.controller.handId);
       if (tracked) {
         wasLocked.current = true;
@@ -191,7 +196,7 @@ export default function BoothPage() {
           wasLocked.current ? "Mất quyền điều khiển. Giữ bàn tay mở để nhận lại quyền." : "");
       }
     },
-    [findButtonAt, getPointerPosition, metricsLogger, resetDwell],
+    [findButtonAt, metricsLogger, resetDwell],
   );
 
   const resetCv = useCallback(() => {
@@ -205,6 +210,7 @@ export default function BoothPage() {
     setOwnershipNotice("");
     resetDwell();
 
+    uiPointRef.current = null;
     displayCursorRef.current = null;
     stickerPointerRef.current = null;
     if (cursorRef.current) cursorRef.current.hidden = true;
@@ -300,8 +306,7 @@ export default function BoothPage() {
       const isLocked = fresh && data?.controller.kind === "locked";
       const isPointing = isLocked && Boolean(data?.pointing);
 
-      const point =
-        isLocked && data?.cursor ? getPointerPosition(data.cursor) : null;
+      const point = isLocked ? uiPointRef.current : null;
 
       // Update cursor position & visual styling
       let displayPoint = point;
@@ -514,7 +519,6 @@ export default function BoothPage() {
   }, [
     autoSnapSticker,
     findButtonAt,
-    getPointerPosition,
     getStage,
     metricsLogger,
     notify,
@@ -678,9 +682,12 @@ export default function BoothPage() {
                       <ol className="instructions">
                         <li>Giữ bàn tay mở để nhận quyền điều khiển.</li>
                         <li>Giơ ngón trỏ để trỏ vào sticker hoặc nút.</li>
-                        <li>Giữ yên ngón trỏ trong 0,5 giây để chọn.</li>
+                        <li>
+                          Giữ yên đến khi vòng tròn đầy. Giữ {(UI_DWELL_MS / 1000).toLocaleString("vi-VN")} giây
+                          cho nút thường, 0,9 giây để chuyển bước hoặc lưu ảnh, 1,3 giây để xóa hoặc quay lại.
+                        </li>
                         <li>Sticker tự động dán lên khuôn mặt của bạn!</li>
-                        <li>Giơ chữ V để đếm ngược chụp ảnh.</li>
+                        <li>Giơ chữ V để bắt đầu đếm ngược {DEFAULT_ENGINE.controller.countdownMs / 1000} giây trước khi chụp.</li>
                       </ol>
                     </>
                   )}
@@ -706,6 +713,7 @@ export default function BoothPage() {
                   <button
                     type="button"
                     className="danger"
+                    data-dwell-ms={1300}
                     onClick={() => { clearStickers(); notify("Đã xóa tất cả sticker."); }}
                     disabled={placements.length === 0}
                   >
@@ -733,7 +741,7 @@ export default function BoothPage() {
                   </button>
                 </>}
               </div>}
-              <button className="primary-button" type="button" data-cv-selectable
+              <button className="primary-button" type="button" data-cv-selectable data-dwell-ms={900}
                 disabled={galleryBusy || !recentPhotos.length} onClick={openGallery}>Tiếp tục →</button>
             </section>}
           </aside>

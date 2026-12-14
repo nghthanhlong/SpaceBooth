@@ -45,14 +45,14 @@ function AppliedStickers({ items, faces, disabled, onEdit, remove }) {
               <small>Chỉnh{faces.length > 1 && ` · Mặt ${faces.findIndex(f => f.id === item.faceId) + 1}`}</small>
             </button>
             <button className="danger" disabled={disabled} aria-label={`Xóa ${stickerName(item.kind)}`}
-              onClick={() => remove(item.id)}>Xóa</button>
+              data-dwell-ms={1300} onClick={() => remove(item.id)}>Xóa</button>
           </div>
         ))}
       </div>
       {count > 1 && <Pagination label="Sticker đã dán" page={current} count={count}
         disabled={disabled} onChange={setPage} />}
       <button className="danger" disabled={disabled || !items.length}
-        onClick={() => remove()}>Xóa tất cả sticker trên ảnh</button>
+        data-dwell-ms={1300} onClick={() => remove()}>Xóa tất cả sticker trên ảnh</button>
     </section>
   );
 }

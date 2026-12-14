@@ -7,7 +7,7 @@ import { composePhotoStrip, previewLayout, STRIP_TEMPLATES } from "../../utils/p
 import "../../styles/strip-review.css";
 
 const FRAMES_PER_PAGE = 9;
-export const REVIEW_DWELL_MS = 500;
+export const REVIEW_DWELL_MS = 900;
 const panels = [{ id: "frame", label: "Chọn khung" }, { id: "sticker", label: "Chọn sticker" }];
 
 function SelectionBar({ checked, disabled, onClick }) {
@@ -226,7 +226,7 @@ export default function CaptureScreen({
 
   const heading = editing ? "Chỉnh dải ảnh" : expanded ? "Xem chi tiết ảnh" : "Chọn ảnh của bạn";
   const continueButton = (
-    <button type="button" className="primary-button" data-cv-selectable
+    <button type="button" className="primary-button" data-cv-selectable data-dwell-ms={900}
       disabled={saving || !selected.length}
       onClick={() => {
         setExpandedId(null);
@@ -245,7 +245,7 @@ export default function CaptureScreen({
           </p>
         </div>
         {recovery && <p className="recovery" role="status">Giữ bàn tay mở để nhận lại quyền điều khiển.</p>}
-        <button type="button" onClick={goBack} disabled={saving} data-cv-selectable>← Quay lại</button>
+        <button type="button" onClick={goBack} disabled={saving} data-cv-selectable data-dwell-ms={1300}>← Quay lại</button>
       </header>
 
       {editing ? (
@@ -277,7 +277,7 @@ export default function CaptureScreen({
                   onChange={setFramePage} disabled={saving} />
               )}
               <button type="button" className="primary-button" disabled={saving || !currentPreview?.file}
-                onClick={saveStrip} data-cv-selectable>{saving ? "Đang lưu…" : "Lưu ảnh"}</button>
+                onClick={saveStrip} data-cv-selectable data-dwell-ms={900}>{saving ? "Đang lưu…" : "Lưu ảnh"}</button>
             </footer>
           </div>
         </div>
@@ -292,11 +292,11 @@ export default function CaptureScreen({
               <>
                 <strong role="alert">Xóa vĩnh viễn ảnh {expandedIndex + 1}?</strong>
                 <button onClick={() => setConfirmDelete(false)}>Hủy</button>
-                <button className="danger" onClick={() => { setConfirmDelete(false); discardExpanded(); }}>Xác nhận xóa</button>
+                <button className="danger" data-dwell-ms={1300} onClick={() => { setConfirmDelete(false); discardExpanded(); }}>Xác nhận xóa</button>
               </>
             ) : (
               <>
-                <button className="danger" onClick={() => setConfirmDelete(true)}>Xóa ảnh</button>
+                <button className="danger" data-dwell-ms={1300} onClick={() => setConfirmDelete(true)}>Xóa ảnh</button>
                 <SelectionBar checked={selectedIds.includes(expanded.id)} disabled={saving}
                   onClick={() => togglePhoto(expanded.id)} />
                 {continueButton}

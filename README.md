@@ -30,24 +30,38 @@ Run `npm run build` to type-check the CV module and build the frontend.
 
 ## Gesture activation
 
-Hold an open palm for 500 ms to activate control initially. After activation,
-reacquiring control takes 200 ms until 30 seconds pass without seeing the
+Hold an open palm for 750 ms to activate control initially. After activation,
+reacquiring control takes 400 ms until 30 seconds pass without seeing the
 controlling hand. Committed ownership holds a missing hand/face for 200 ms, then releases control for fresh acquisition.
 Once that lock is released, anyone in the group can acquire control; the session
 does not identify individual people. Manual release or stopping the CV engine
 ends the interaction session. This session is separate from saved photo albums.
 
-Timing is configurable with `dwellMs`, `reacquireDwellMs`, and
-`sessionIdleTimeoutMs` in the CV controller configuration.
+Hold a V sign for 800 ms to start the 8-second photo countdown. The CV controller
+settings are `dwellMs`, `reacquireDwellMs`, `sessionIdleTimeoutMs`, `captureHoldMs`, and `countdownMs`.
+
+## Cursor selection
+
+Hold the cursor over a control until the progress ring fills.
+
+| Action | Hold time |
+|---|---:|
+| Apply a live camera sticker | 500 ms after 60 ms of settling |
+| Use a standard control | 600 ms |
+| Open a photo preview, continue, save, open a saved photo locally, or start a new session | 900 ms |
+| Go back, delete a photo, confirm deletion, or remove one or all stickers | 1,300 ms |
+
+While hovering over an enabled control, the UI cursor moves 65% of the distance
+to each new camera sample. Display and hit testing use the same position.
 
 ## Sticker ownership
 
 Gesture stickers use a Pose Landmarker Lite model to associate the controlling
 hand's wrist with a body and that body's face. Keep your face, shoulders and
-wrist in the camera frame. Point and hold over a sticker for 500 ms to apply it
-to the committed face. Pending associations cannot start a sticker dwell; a
-brief continuity loss pauses an existing dwell, and release resets it. The
-200 ms warm acquisition time does not bypass face confirmation.
+wrist in the camera frame. Point and hold over a sticker to apply it to the
+committed face. Pending associations cannot start a sticker dwell. A brief
+continuity loss pauses an existing dwell, and release resets it. Reacquiring
+control still requires face confirmation for sticker placement.
 
 Pose runs at most 10 times per second for up to four people. Confirmation needs
 three fresh observations spanning 200 ms; evidence expires after 350 ms. The

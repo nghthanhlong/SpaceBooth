@@ -127,6 +127,9 @@ describe("ownership pipeline", () => {
     tick(791);
     expect(frames.at(-1)?.controllerTarget.status).toBe("pending");
     tick(891);
+    expect(frames.at(-1)?.controllerTarget).toMatchObject({ status: "pending", commitState: "committed" });
+    expect(frames.at(-1)?.controller.kind).toBe("arming");
+    tick(991); tick(1091);
     expect(frames.at(-1)?.controllerTarget).toMatchObject({
       status: "confirmed", commitState: "committed", handId: 1, faceId: 1,
     });
@@ -333,13 +336,15 @@ describe("ownership pipeline", () => {
     e.stop();
   });
 
-  it("finishes the default 500ms controller dwell after ownership commits at 200ms", async () => {
+  it("finishes the default 750ms controller dwell after ownership commits at 200ms", async () => {
     const { engine: e, frames, tick } = engine(false, false, true, DEFAULT_ENGINE.controller.dwellMs);
     await e.start();
     tick(1); tick(101); tick(201);
     expect(frames.at(-1)?.controller.kind).toBe("arming");
     expect(frames.at(-1)?.ownershipState).toBe("committed");
-    tick(301); tick(401); tick(501);
+    tick(301); tick(401); tick(501); tick(601); tick(701); tick(750);
+    expect(frames.at(-1)?.controller.kind).toBe("arming");
+    tick(751);
     expect(frames.at(-1)?.controller).toEqual({ kind: "locked", handId: 1 });
     expect(frames.at(-1)?.controllerTarget).toMatchObject({ status: "confirmed", faceId: 1 });
     expect(models.pose).toHaveBeenCalledTimes(3);

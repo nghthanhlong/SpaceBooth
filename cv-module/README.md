@@ -57,7 +57,10 @@ Lưu ý:
 
 | Tham số | Mặc định | Ý nghĩa |
 |---|---|---|
-| `controller.dwellMs` | 500 | Thời gian giữ bàn tay mở để nhận quyền điều khiển |
+| `controller.dwellMs` | 750 | Thời gian giữ bàn tay mở để nhận quyền điều khiển lần đầu (ms) |
+| `controller.reacquireDwellMs` | 400 | Thời gian giữ bàn tay mở để nhận lại quyền trong cùng phiên (ms) |
+| `controller.captureHoldMs` | 800 | Thời gian giữ chữ V để bắt đầu đếm ngược chụp ảnh (ms) |
+| `controller.countdownMs` | 8000 | Thời gian đếm ngược trước khi chụp ảnh (ms) |
 | `controller.lostTimeoutMs` | 1500 | Mất tay quá thời gian này thì nhả quyền |
 | `controller.captureMinHands` | 2 | Số tay giơ chữ V cần có để chụp (hoặc chỉ cần controller giơ) |
 | `pinch.startRatio` / `releaseRatio` | 0.25 / 0.40 | Ngưỡng gắp và thả (hysteresis) |

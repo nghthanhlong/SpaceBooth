@@ -15,4 +15,13 @@ describe('full viewport hand pointer',()=>{
     expect(viewportPointer({x:NaN,y:.5},100,100)).toBeNull();
     expect(viewportPointer({x:.5,y:.5},0,100)).toBeNull();
   });
+  it('applies 65% of each UI delta only while hovering and preserves the CV sample', () => {
+    const raw = Object.freeze({ x: 0.7, y: 0.3 });
+    const previous = Object.freeze({ x: 50, y: 50 });
+    const hovered = viewportPointer(raw, 101, 101, previous);
+    expect(hovered).toEqual({ x: 63, y: 37 });
+    expect(viewportPointer(raw, 101, 101, hovered)).toEqual({ x: 67.55, y: 32.45 });
+    expect(viewportPointer(raw, 101, 101)).toEqual({ x: 70, y: 30 });
+    expect(viewportPointer(null, 101, 101, hovered)).toBeNull();
+  });
 });

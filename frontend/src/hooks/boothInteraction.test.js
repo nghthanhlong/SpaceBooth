@@ -33,7 +33,7 @@ describe("camera-sampled pointer", () => {
     expect(step(settled, hat, 230, 60).ready).toBe(false);
     expect(step(settled, glasses, 290, 36).ready).toBe(false);
     expect(step(settled, hat, 700, 35).blockedUntilExit).toBe(true);
-    expect(INTERACTION.dwellMs).toBe(425);
+    expect(INTERACTION.dwellMs).toBe(500);
     expect(INTERACTION.postSelectCooldown).toBe(800);
   });
 
