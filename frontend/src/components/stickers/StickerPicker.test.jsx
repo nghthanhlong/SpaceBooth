@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import StickerPicker from "./StickerPicker";
+import StickerPicker, { PlacedStickerList } from "./StickerPicker";
 import { FACE_STICKERS } from "../../data/stickers";
 
 function renderPage(page, placements = []) {
@@ -23,6 +23,12 @@ describe("sticker pagination", () => {
       expect(html).toContain(page === pageCount - 1
         ? 'disabled="">Trang sau' : '>Trang sau');
     }
+  });
+
+  it("requires a longer dwell to remove each placed sticker", () => {
+    const placements = FACE_STICKERS.slice(0, 2).map(({ id }) => ({ id, kind: id, faceId: 7 }));
+    const html = renderToStaticMarkup(createElement(PlacedStickerList, { placements }));
+    expect(html.match(/<button[^>]*data-dwell-ms="1300"/g)).toHaveLength(2);
   });
 
   it("shows placed stickers when returning to their page", () => {

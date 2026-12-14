@@ -40,10 +40,10 @@ export default function QRDisplay({
               Mã tiếp theo ({current + 1}/{urls.length})
             </button>
           )}
-          <a className="secondary-button" href={url} target="_blank" rel="noreferrer" data-cv-selectable>
+          <a className="secondary-button" href={url} target="_blank" rel="noreferrer" data-cv-selectable data-dwell-ms={900}>
             Mở ảnh trên máy này
           </a>
-          <button type="button" className="primary-button" onClick={onBack} data-cv-selectable>
+          <button type="button" className="primary-button" onClick={onBack} data-cv-selectable data-dwell-ms={900}>
             {remainingCount ? `Chọn tiếp ${remainingCount} ảnh còn lại` : "Bắt đầu lượt chụp mới"}
           </button>
         </div>

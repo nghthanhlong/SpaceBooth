@@ -72,7 +72,7 @@ export const DEFAULT_ENGINE: EngineConfig = {
   cursorFilter: { minCutoff: 1.0, beta: 5.0 },
   pinch: DEFAULT_PINCH,
   point: DEFAULT_POINT,
-  controller: { ...DEFAULT_CONTROLLER, dwellMs: 500 },
+  controller: { ...DEFAULT_CONTROLLER, dwellMs: 750 },
 };
 
 /** Common interface of the real engine and the mouse mock, so the UI can swap them. */
@@ -259,7 +259,7 @@ export class CvEngine extends Emitter<CvEventMap> implements CvSource {
   setControllerMode(mode: "cold" | "warm", options?: AcquireControllerOptions): void {
     const requiredHoldMs =
       mode === "warm"
-        ? (options?.requiredHoldMs ?? 200)
+        ? (options?.requiredHoldMs ?? this.cfg.controller.reacquireDwellMs)
         : (options?.requiredHoldMs ?? this.cfg.controller.dwellMs);
     this.controller.acquireLock({ requiredHoldMs });
   }

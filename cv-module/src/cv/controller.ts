@@ -43,13 +43,13 @@ export interface AcquireControllerOptions {
 
 export const DEFAULT_CONTROLLER: ControllerConfig = {
   dwellMs: 1500,
-  reacquireDwellMs: 200,
+  reacquireDwellMs: 400,
   sessionIdleTimeoutMs: 30000,
   gestureMinScore: 0.6,
   lostTimeoutMs: 1500,
   armingGraceMs: 250,
-  captureHoldMs: 600,
-  countdownMs: 5000,
+  captureHoldMs: 800,
+  countdownMs: 8000,
   captureMinHands: 2,
   captureCooldownMs: 3000,
   activationZone: null,

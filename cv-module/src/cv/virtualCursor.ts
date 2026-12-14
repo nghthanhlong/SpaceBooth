@@ -14,7 +14,7 @@ export const CURSOR = {
   FAST_SPEED: 2.0,
   VELOCITY_THRESHOLD: 0.45, // CSS pixels per millisecond
   SETTLE_MS: 60,
-  DWELL_MS: 425,
+  DWELL_MS: 500,
   POST_SELECT_COOLDOWN_MS: 800,
 } as const;
 

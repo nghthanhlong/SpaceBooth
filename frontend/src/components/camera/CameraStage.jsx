@@ -21,7 +21,7 @@ import "../../styles/backgrounds.css";
 import QRDisplay from "./QRDisplay";
 import "../../styles/capture.css";
 
-const COUNTDOWN_MS = 5_000;
+const COUNTDOWN_MS = DEFAULT_ENGINE.controller.countdownMs;
 const MAX_PHOTOS = 5;
 
 function MetricsHud({ logger }) {
@@ -442,10 +442,6 @@ export default function CameraStage({
       commitTracking,
       numHands: 4, numFaces: 6, numPoses: 4,
       ownership: { ...DEFAULT_ENGINE.ownership, activeZone: visionDebug.activeZone },
-      controller: {
-        ...DEFAULT_ENGINE.controller,
-        countdownMs: COUNTDOWN_MS,
-      },
     });
     engineRef.current = engine;
 

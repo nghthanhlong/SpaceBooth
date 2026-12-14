@@ -1,3 +1,4 @@
+import { DEFAULT_CONTROLLER } from "./controller";
 import { Emitter } from "./emitter";
 import type { CvSource } from "./engine";
 import type { CvEventMap, Point } from "./types";
@@ -15,7 +16,7 @@ export class MockCv extends Emitter<CvEventMap> implements CvSource {
 
   constructor(
     private stage: HTMLElement,
-    private countdownMs = 5000,
+    private countdownMs = DEFAULT_CONTROLLER.countdownMs,
   ) {
     super();
   }
