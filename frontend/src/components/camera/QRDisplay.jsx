@@ -6,8 +6,7 @@ import "../../styles/qr-display.css";
 export default function QRDisplay({
   host,
   session,
-  remainingCount,
-  onBack,
+  onStartNewSession,
 }) {
   const [index, setIndex] = useState(0);
 
@@ -43,8 +42,8 @@ export default function QRDisplay({
           <a className="secondary-button" href={url} target="_blank" rel="noreferrer" data-cv-selectable data-dwell-ms={900}>
             Mở ảnh trên máy này
           </a>
-          <button type="button" className="primary-button" onClick={onBack} data-cv-selectable data-dwell-ms={900}>
-            {remainingCount ? `Chọn tiếp ${remainingCount} ảnh còn lại` : "Bắt đầu lượt chụp mới"}
+          <button type="button" className="primary-button" onClick={onStartNewSession} data-cv-selectable data-dwell-ms={900}>
+            Bắt đầu lượt chụp mới
           </button>
         </div>
       </div>

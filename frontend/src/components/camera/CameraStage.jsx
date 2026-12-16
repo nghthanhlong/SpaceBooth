@@ -686,21 +686,10 @@ export default function CameraStage({
       });
       if (!urls.length) throw new Error("Chưa nhận được liên kết tải ảnh. Hãy thử lưu lại.");
 
-      const savedIds = new Set(selected.map((photo) => photo.id));
-      const remaining = photosRef.current.filter(
-        (photo) => !savedIds.has(photo.id),
-      );
-
-      selected.forEach((photo) => {
-        URL.revokeObjectURL(photo.previewUrl);
-        urlsRef.current.delete(photo.previewUrl);
-      });
-
-      updatePhotos(remaining);
-
-      if (remaining.length === 0) {
-        bridge?.clearStickers();
-      }
+      urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      urlsRef.current.clear();
+      updatePhotos([]);
+      bridge?.clearStickers();
 
       setSavedSession({ sessionId: result.sessionId, urls });
       bridge?.resetInteraction?.();
@@ -711,12 +700,11 @@ export default function CameraStage({
     }
   }
 
-  function closeQr() {
+  function startNewSession() {
     if (savingRef.current) return;
 
     setSavedSession(null);
-    const nextPhase = photosRef.current.length > 0 ? "review" : "live";
-    changePhase(nextPhase);
+    changePhase("live");
   }
 
   function discardPhoto(id) {
@@ -895,8 +883,7 @@ export default function CameraStage({
           key={savedSession.sessionId}
           host={reviewHost}
           session={savedSession}
-          remainingCount={photos.length}
-          onBack={closeQr}
+          onStartNewSession={startNewSession}
         />
       )}
     </section>
