@@ -197,11 +197,10 @@ Cần thiết lập Firestore Security Rules và giới hạn quyền upload tr�
 
 | Cử chỉ | Hành động |
 |---|---|
-| Open Palm | Nhận quyền điều khiển |
-| Pointing | Di chuyển con trỏ |
-| Point & Hold | Lựa chọn thành phần giao diện |
-| Victory Gesture (V) | Kích hoạt đếm ngược chụp ảnh |
-| Mouse Click | Phương thức tương tác thay thế |
+| Open Palm (Mở bàn tay) | Nhận quyền điều khiển |
+| Pointing (Chỉ tay 1 ngón) | Di chuyển con trỏ |
+| Point & Hold (Chỉ tay và giữ) | Lựa chọn thành phần giao diện |
+| Victory Gesture (Giơ tay chữ V) | Kích hoạt đếm ngược chụp ảnh |
 
 Người dùng cần giữ khuôn mặt, vai và bàn tay trong vùng quan sát của camera để hệ thống có thể duy trì tracking ổn định.
 
