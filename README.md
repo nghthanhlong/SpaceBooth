@@ -1,4 +1,5 @@
-SpaceBooth
+# SpaceBooth
+
 SpaceBooth là ứng dụng photobooth chạy trên trình duyệt: khách tạo dáng trước webcam, điều khiển giao diện bằng cử chỉ tay, thêm sticker AR lên khuôn mặt, chụp và ghép ảnh thành dải ảnh để tải qua mã QR. Người dùng cũng có thể thao tác bằng chuột.
 Ứng dụng gồm giao diện React/Vite và một workspace computer vision độc lập với React. Nhận diện và xử lý ảnh trực tiếp trong trình duyệt bằng MediaPipe; ảnh chỉ được tải lên dịch vụ lưu trữ khi người dùng lưu album.
 ## Mục lục
